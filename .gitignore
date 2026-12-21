@@ -1,0 +1,12 @@
+.venv/
+.env
+*.duckdb
+*.duckdb.wal
+brief.rtf
+__pycache__/
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+logs/
+.DS_Store
+.user.yml

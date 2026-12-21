@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: stg_events
+    description: Events dédoublonnés (1 ligne par event_id), nom d'event et dates normalisés.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_users')
+                field: user_id
+              config:
+                severity: warn   # quelques events viennent de users absents de l'export
+      - name: event_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["view-home", "send-message", "open-report"]
+              config:
+                severity: warn   # un nouvel event ne doit pas casser le lundi du CS
+      - name: occurred_at
+        description: Date de l'action, en UTC.
+        data_tests: [not_null]
+      - name: updated_at
+        data_tests: [not_null]
+
+  - name: stg_users
+    description: Users dédoublonnés, sans donnée personnelle.
+    columns:
+      - name: user_id
+        data_tests: [unique, not_null]
+      - name: is_internal
+        description: Compte d'un salarié Kraaft (e-mail @kraaft.co), exclu du score.
+
+  - name: stg_pools
+    columns:
+      - name: pool_id
+        data_tests: [unique, not_null]
+      - name: created_date
+        data_tests: [not_null]
+
+  - name: stg_pool_memberships
+    columns:
+      - name: membership_id
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_users')
+                field: user_id
+      - name: pool_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_pools')
+                field: pool_id
+              config:
+                severity: warn   # 3 adhésions pointent vers un pool absent de pools.csv
+      - name: role
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["admin", "member", "guest"]
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "left_at is null or left_at >= joined_at"

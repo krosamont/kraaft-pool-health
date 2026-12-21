@@ -1,0 +1,106 @@
+version: 2
+
+models:
+  - name: pool_health_weekly
+    description: >
+      Santé des pools, 1 ligne par pool et par semaine complète (lundi -> dimanche, heure de Paris).
+      Le score est la part des utilisateurs du pool qui ont ouvert l'accueil de l'app (view-home)
+      au moins une fois dans la semaine. Pour la vue du lundi : filtrer is_latest_week = true.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [pool_id, week_start]
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "active_users <= total_users and total_users > 0"
+    columns:
+      - name: week_start
+        description: Lundi de la semaine.
+        data_tests: [not_null]
+      - name: week_end
+        description: Dimanche de la semaine.
+      - name: pool_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_pools')
+                field: pool_id
+      - name: pool_name
+        description: Nom du client. Pas unique, toujours raisonner sur pool_id.
+      - name: total_users
+        description: >
+          Utilisateurs du pool au dimanche soir : adhésion ouverte, compte non supprimé,
+          hors salariés Kraaft. Tous rôles confondus (admin, member, guest).
+      - name: active_users
+        description: Parmi eux, ceux qui ont ouvert l'accueil au moins une fois dans la semaine.
+      - name: inactive_users
+        description: total_users - active_users.
+      - name: active_rate
+        description: active_users / total_users, entre 0 et 1.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: health_status
+        description: vert si active_rate >= 0,8 ; orange si >= 0,5 ; rouge sinon.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["vert", "orange", "rouge"]
+      - name: previous_active_rate
+        description: active_rate de la semaine précédente (vide la première semaine du pool).
+      - name: previous_health_status
+        description: health_status de la semaine précédente.
+      - name: active_rate_change
+        description: Variation de active_rate par rapport à la semaine précédente (en points, -0,10 = -10 points).
+      - name: health_trend
+        description: >
+          en baisse = la couleur s'est dégradée depuis la semaine précédente ; en hausse = améliorée ;
+          stable ; nouveau = première semaine du pool dans la table.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["en baisse", "en hausse", "stable", "nouveau"]
+      - name: is_latest_week
+        description: Vrai pour la dernière semaine complète. C'est le filtre de la vue du lundi.
+
+unit_tests:
+  - name: seuils_du_score_de_sante
+    description: 80 % pile est vert, 50 % pile est orange, en dessous c'est rouge.
+    model: pool_health_weekly
+    given:
+      - input: ref('stg_pools')
+        rows:
+          - {pool_id: p_vert, pool_name: vert}
+          - {pool_id: p_orange, pool_name: orange}
+          - {pool_id: p_rouge, pool_name: rouge}
+      - input: ref('int_pool_members_weekly')
+        rows:
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_vert, user_id: v1}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_vert, user_id: v2}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_vert, user_id: v3}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_vert, user_id: v4}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_vert, user_id: v5}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_orange, user_id: o1}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_orange, user_id: o2}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_rouge, user_id: r1}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_rouge, user_id: r2}
+          - {week_start: "2026-09-14", week_end: "2026-09-20", pool_id: p_rouge, user_id: r3}
+      - input: ref('int_user_active_weeks')
+        rows:
+          - {user_id: v1, week_start: "2026-09-14"}
+          - {user_id: v2, week_start: "2026-09-14"}
+          - {user_id: v3, week_start: "2026-09-14"}
+          - {user_id: v4, week_start: "2026-09-14"}
+          - {user_id: o1, week_start: "2026-09-14"}
+          - {user_id: r1, week_start: "2026-09-14"}
+          - {user_id: r1, week_start: "2026-09-07"}
+    expect:
+      rows:
+        - {pool_id: p_vert, total_users: 5, active_users: 4, health_status: vert}
+        - {pool_id: p_orange, total_users: 2, active_users: 1, health_status: orange}
+        - {pool_id: p_rouge, total_users: 3, active_users: 1, health_status: rouge}

@@ -1,0 +1,31 @@
+name: kraaft_health
+version: "1.0.0"
+config-version: 2
+profile: kraaft
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+target-path: target
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Règle métier du CS (part des utilisateurs du pool ayant ouvert l'accueil dans la semaine)
+  health_event_name: "view-home"
+  green_threshold: 0.8
+  orange_threshold: 0.5
+  # Fuseau qui définit « la semaine » (lundi 00:00 -> dimanche 23:59, heure de Paris)
+  business_timezone: "Europe/Paris"
+  # Pools internes, hors périmètre CS
+  excluded_pool_names: ["kraaft-demo"]
+  internal_email_domain: "kraaft.co"
+  # Premier lundi couvert par l'API events
+  first_week: "2026-06-29"
+
+models:
+  kraaft_health:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table

@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Données brutes chargées par dlt (ingestion/pipeline.py), sans aucune transformation.
+    schema: "{{ env_var('KRAAFT_DATASET') }}"
+    tables:
+      - name: raw_events
+        description: >
+          Journal append-only des events de l'API. Un même id peut apparaître plusieurs fois
+          (pagination qui se chevauche, event modifié ou arrivé en retard).
+        columns:
+          - name: id
+            data_tests: [not_null]
+          - name: user_id
+            data_tests: [not_null]
+      - name: raw_pools
+        description: Export manuel de la base produit (remplacé à chaque run).
+      - name: raw_users
+        description: Export manuel de la base produit (remplacé à chaque run). Contient des doublons d'id.
+      - name: raw_pool_memberships
+        description: Export manuel de la base produit (remplacé à chaque run). Contient des lignes en double.
