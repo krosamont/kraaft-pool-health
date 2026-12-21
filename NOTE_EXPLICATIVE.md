@@ -153,16 +153,19 @@ Ces chiffres ont été recalculés à la main sur les tables brutes pour cinq po
 
 ## 6. Ce qu'il reste à faire
 
-1. **Exécuter sur BigQuery.** Rien n'a encore tourné sur BigQuery : la machine n'a pas d'identifiants
-   valides pour `kraaft-hiring-sandbox`. Le pipeline a été validé sur DuckDB avec le même code, et seules
-   quatre petites macros diffèrent entre les deux moteurs (`dbt/macros/cross_db.sql`). C'est donc là qu'une
-   erreur peut apparaître au premier run. Pour le lancer :
+1. **Exécuter dans `kraaft-hiring-sandbox`.** Le compte Google n'a pas encore accès au projet
+   (« Access Denied » le 21/12/2026) : accès à demander à Nate. En attendant, deux vérifications ont été faites :
+   - les modèles dbt ont tourné sur BigQuery dans un projet personnel, à partir des mêmes tables brutes :
+     tous les tests passent et la table finale est identique à la version DuckDB (432 lignes, 0 écart) ;
+   - l'ingestion dlt vers BigQuery, elle, n'a pas pu être testée : ce projet personnel n'a pas de facturation
+     et refuse les écritures dont dlt a besoin. C'est donc le seul point où une erreur peut apparaître.
+
+   Une fois l'accès ouvert :
    ```bash
-   gcloud auth application-default login      # avec le compte Google invité par Kraaft
    # dans .env : KRAAFT_DESTINATION=bigquery et KRAAFT_DATASET=<ton-nom>
    make reset
    ```
-2. **Créer le repo GitHub privé** et inviter cedricboidin, blancham, natebenkm et musiquarc.
+2. **Inviter sur le repo GitHub privé** (déjà créé) cedricboidin, blancham, natebenkm et musiquarc.
    `brief.rtf` et `.env` sont dans `.gitignore` car ils contiennent le jeton de l'API.
 3. **Compléter le README** : temps passé et usage de l'IA.
 4. **Relire le message CS** une fois la table BigQuery en place, pour vérifier que les chiffres sont identiques.

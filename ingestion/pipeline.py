@@ -164,7 +164,8 @@ def main() -> None:
         raise SystemExit("KRAAFT_DATASET manquant (voir .env.example)")
 
     pipeline = dlt.pipeline(
-        pipeline_name="kraaft_raw",
+        # un état local par destination : un test DuckDB ne perturbe pas l'incrémental BigQuery
+        pipeline_name=f"kraaft_raw_{os.environ.get('KRAAFT_DESTINATION', 'bigquery')}",
         destination=_destination(dataset),
         dataset_name=dataset,  # un seul dataset autorisé : brut et dbt cohabitent
     )

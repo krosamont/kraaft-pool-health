@@ -84,7 +84,8 @@ internes dans un pool client.
 ## État du rendu
 
 - [x] Pipeline complet, rejouable, validé de bout en bout en local sur DuckDB (8 modèles, 32 tests de données, 1 test unitaire : tout passe, avec 2 avertissements attendus)
-- [ ] Exécution sur BigQuery : *à faire, voir la note*
+- [x] Modèles dbt validés sur BigQuery dans un projet personnel : tout passe, et la table est identique à la version locale (432 lignes, 0 écart)
+- [ ] Exécution dans `kraaft-hiring-sandbox` : *en attente de l'accès au projet*. L'ingestion dlt vers BigQuery n'a pas encore tourné (le projet de test, sans facturation, refuse les écritures dont dlt a besoin)
 - [ ] Repo GitHub privé partagé avec Cédric, Maxime, Nathan et Marc
 
 **Ce que je ferais ensuite** : un indicateur de tendance sur 4 semaines pour séparer « rouge depuis toujours »
