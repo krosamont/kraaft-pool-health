@@ -254,5 +254,5 @@ failing test shows exactly where, and the rest can still be retried individually
 
 ## Time spent and AI usage
 
-- Time spent: *to be completed*
-- AI: *to be completed*
+- Time spent: 4 hours
+- AI: Claude Code used for profiling, code, tests and documentation; every choice reviewed and validated by me
