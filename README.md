@@ -181,44 +181,20 @@ tests also run there on BigQuery once the `GCP_SA_KEY` secret exists.
 
 Built on top of the score, in the same dataset; not needed to read `pool_health_weekly`.
 
-- **`pool_health_priorities`, who CS calls first.** Rate change over 1, 4 and 8 weeks, August weeks
-  skipped, a P1–P3 priority with its reason, and the pool's admin as contact. It contains personal data
-  (contact name and e-mail), so its access should be restricted. The rules are proposals, to set with CS.
-  The table of the week is below.
-- **Snapshots: keeping what the exports overwrite.** The CSV files only describe today, and
-  `pool_health_weekly` is rebuilt every Monday, so neither remembers last week. A dbt snapshot
-  (`dbt/snapshots/_snapshots.yml`) is a table that keeps every version of a row: at each `dbt build`, a
-  changed row gets a new version and the old one is closed (`dbt_valid_to` = run date).
-  - `snap_users`, `snap_pools`, `snap_pool_memberships`: an admin turned member, a corrected join date,
-    a removed membership stay visible.
-  - `snap_pool_health_weekly`: the score as CS saw it on a given Monday, before late events corrected
-    it; `pool_health_history` shows each published version.
-  - The models read the latest version only (`where dbt_valid_to is null`); a test checks there is
-    exactly one per key.
-  - Limits: history starts at the first run; snapshots run with `dbt build`, not `dbt run`; no personal
-    data in a snapshot, so contact names come from staging (`stg_user_contacts`) and are matched to the
-    current users in `int_user_contacts`.
-- **Scale.** `stg_events` is incremental: each run reads only the new dlt loads, and the version with
-  the latest `updatedAt` wins, including against the version already stored. The table is partitioned by
-  day and clustered by user and event name, so weekly queries read only what they need; the merge itself
-  still reads the whole table. Everything downstream is rebuilt from it, so a corrected event moves its
-  activity to the right week. At today's volume plain views would be enough. Not handled: an event
-  deleted at the source is never sent again by the API, so only a full reload (`make reset`) removes it.
-- **Scheduling: GitHub Actions today, Airflow in production.**
-  - `.github/workflows/weekly_run.yml` runs `make run` every Monday at 6 am. It has not run yet: it
-    needs three secrets, and the CSV exports, which are not in git (in production they would be
-    dropped in a Cloud Storage bucket that the run reads).
-  - `orchestration/dags/kraaft_pool_health.py` is the same run as an Airflow DAG (a sketch, not
-    deployed): three tasks, `ingest → freshness → dbt_build`. What it adds: a failed step is rerun
-    alone (dbt again without calling the API), retries on the API's 503s, never two runs at once (they
-    would both move the load position), and a run history with alerts.
-- **Documentation.**
-  - [docs/SCHEMA.md](docs/SCHEMA.md): lineage, keys and joins.
-  - `make docs`: the dbt documentation (every model and column, tests, lineage graph) in the browser.
-  - [.claude/skills/](.claude/skills/README.md): the project's rules written for Claude Code.
+### Who CS calls first (`pool_health_priorities`)
 
-<details>
-<summary>Priorities, week of 14 September (P1 and P2, e-mails masked)</summary>
+1 row per pool and week: the rate change over 1, 4 and 8 weeks (August weeks skipped), a priority with
+its reason, and the pool's contact (the admin who used the app most recently). It contains personal
+data (contact name and e-mail), so its access should be restricted. The rules and thresholds are
+proposals, to set with CS (`dbt/dbt_project.yml`):
+
+| Priority | When |
+|---|---|
+| **P1** | just turned red; or −15 points vs the 4-week average; or −20 points vs the 8-week average |
+| **P2** | green → orange; or −10 points vs the 4- or 8-week average; or red for several weeks |
+| **P3** | everything else (21 pools this week) |
+
+Week of 14 September, P1 and P2 (e-mails masked here, complete in the table):
 
 ```sql
 select priority, pool_name, pool_size, active_users, usage_rate,
@@ -251,7 +227,40 @@ order by priority, usage_rate_change_8w
 
 Pool size: users in the pool on Sunday night. Active: those who opened the home screen that week.
 Usage rate: active ÷ pool size. Changes in points of usage rate.
-</details>
+
+### How it is built
+
+- **Snapshots: keeping what the exports overwrite.** The CSV files only describe today, and
+  `pool_health_weekly` is rebuilt every Monday, so neither remembers last week. A dbt snapshot
+  (`dbt/snapshots/_snapshots.yml`) is a table that keeps every version of a row: at each `dbt build`, a
+  changed row gets a new version and the old one is closed (`dbt_valid_to` = run date).
+  - `snap_users`, `snap_pools`, `snap_pool_memberships`: an admin turned member, a corrected join date,
+    a removed membership stay visible.
+  - `snap_pool_health_weekly`: the score as CS saw it on a given Monday, before late events corrected
+    it; `pool_health_history` shows each published version.
+  - The models read the latest version only (`where dbt_valid_to is null`); a test checks there is
+    exactly one per key.
+  - Limits: history starts at the first run; snapshots run with `dbt build`, not `dbt run`; no personal
+    data in a snapshot, so contact names come from staging (`stg_user_contacts`) and are matched to the
+    current users in `int_user_contacts`.
+- **Scale.** `stg_events` is incremental: each run reads only the new dlt loads, and the version with
+  the latest `updatedAt` wins, including against the version already stored. The table is partitioned by
+  day and clustered by user and event name, so weekly queries read only what they need; the merge itself
+  still reads the whole table. Everything downstream is rebuilt from it, so a corrected event moves its
+  activity to the right week. At today's volume plain views would be enough. Not handled: an event
+  deleted at the source is never sent again by the API, so only a full reload (`make reset`) removes it.
+- **Scheduling: GitHub Actions today, Airflow in production.**
+  - `.github/workflows/weekly_run.yml` runs `make run` every Monday at 6 am. It has not run yet: it
+    needs three secrets, and the CSV exports, which are not in git (in production they would be
+    dropped in a Cloud Storage bucket that the run reads).
+  - `orchestration/dags/kraaft_pool_health.py` is the same run as an Airflow DAG (a sketch, not
+    deployed): three tasks, `ingest → freshness → dbt_build`. What it adds: a failed step is rerun
+    alone (dbt again without calling the API), retries on the API's 503s, never two runs at once (they
+    would both move the load position), and a run history with alerts.
+- **Documentation.**
+  - [docs/SCHEMA.md](docs/SCHEMA.md): lineage, keys and joins.
+  - `make docs`: the dbt documentation (every model and column, tests, lineage graph) in the browser.
+  - [.claude/skills/](.claude/skills/README.md): the project's rules written for Claude Code.
 
 ## Delivery status
 
