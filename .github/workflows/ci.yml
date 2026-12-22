@@ -1,0 +1,63 @@
+# Checks on every push and pull request, before anything reaches the Monday run.
+# - checks: the pre-commit hooks (SQL style, no select *, no API token, YAML) and `dbt parse`
+#   (every ref, source, YAML file and test definition is valid). No credentials needed.
+# - unit_tests: the dbt unit tests (thresholds, duplicates, event versions, Paris-time week
+#   boundaries) on BigQuery. They read no data, but need a connection: they run once the
+#   GCP_SA_KEY and KRAAFT_DATASET secrets exist, and are skipped before.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KRAAFT_DATASET: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      # Same .venv as `make setup`: the SQLFluff hook calls .venv/bin/sqlfluff.
+      - run: python -m venv .venv && .venv/bin/pip install -q -r requirements.txt
+      - name: Pre-commit hooks
+        run: .venv/bin/pre-commit run --all-files --show-diff-on-failure
+      - name: dbt parse
+        working-directory: dbt
+        run: |
+          ../.venv/bin/dbt deps --profiles-dir .
+          ../.venv/bin/dbt parse --profiles-dir .
+
+  unit_tests:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KRAAFT_BQ_PROJECT: kraaft-hiring-sandbox
+      KRAAFT_DATASET: ${{ secrets.KRAAFT_DATASET }}
+      HAS_KEY: ${{ secrets.GCP_SA_KEY != '' }}
+    steps:
+      - if: env.HAS_KEY != 'true'
+        run: echo "::notice::GCP_SA_KEY secret not set, unit tests skipped"
+      - if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v4
+      - if: env.HAS_KEY == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - if: env.HAS_KEY == 'true'
+        run: pip install -r requirements.txt
+      - if: env.HAS_KEY == 'true'
+        working-directory: dbt
+        run: |
+          dbt deps --profiles-dir .
+          dbt test --profiles-dir . --select test_type:unit

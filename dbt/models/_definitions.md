@@ -85,7 +85,7 @@ Last modification of the row in the source, in UTC. For events, this is the incr
 {% enddocs %}
 
 {% docs def_dlt_load_id %}
-Identifier of the dlt load that brought this row (also its load time, as a Unix timestamp). Incremental models use it to process only loads they have not seen yet.
+Identifier of the dlt load that brought this row (also its load time, as a Unix timestamp). stg_events uses it to process only loads it has not seen yet.
 {% enddocs %}
 
 {% docs def_published_at %}
@@ -130,10 +130,6 @@ Usage rate minus the previous normal week's rate, in points (-0.10 = lost 10 poi
 
 {% docs def_usage_rate_change_nw %}
 Usage rate minus the average of the N previous normal weeks, in points. Empty when fewer than N normal weeks exist before.
-{% enddocs %}
-
-{% docs def_trend %}
-The change in words: declining or improving (at least trend_threshold points), stable, not enough history, or holiday.
 {% enddocs %}
 
 {% docs def_priority %}

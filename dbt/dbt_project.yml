@@ -19,23 +19,20 @@ vars:
   internal_email_domain: "kraaft.co"
   first_week: "2026-06-29"            # first Monday covered by the API
 
-  # Renamed source fields: raw keeps every name the API ever used, dbt reads them in this
-  # order (current name first). When the API renames a field again, add the new name here.
-  occurred_at_columns: ["occurred_at", "occured_at"]
 
   # pool_health_priorities (CS working table). Changes are in rate points: -0.15 = the rate
   # lost 15 points. To be validated with CS.
   holiday_start: "2026-08-03"     # sites closed in August: these weeks are not interpreted
   holiday_end: "2026-08-23"       # and are skipped by the comparisons
-  trend_threshold: 0.05           # under 5 points of change, the trend is "stable"
   priority_p1_drop_4w: -0.15      # P1 if -15 points or more vs the 4-week average
   priority_p1_drop_8w: -0.20      # P1 if -20 points or more vs the 8-week average (slow drop)
   priority_p2_drop: -0.10         # P2 if -10 points or more vs the 4- or 8-week average
 
 # One dataset only (brief constraint): the layer is read from the prefix (raw_, stg_, int_).
 # Materialization, tags, grain and primary key are set in each model's config() block (SQL file).
-# Built to scale: events are processed incrementally (stg_events, int_user_active_weeks),
-# CSV exports and published scores are historised by snapshots (snapshots/).
+# BigQuery only, in native BigQuery SQL: no cross-database macros.
+# Built to scale: stg_events is incremental; CSV exports and published scores are historised
+# by snapshots (snapshots/).
 models:
   kraaft_health:
     +persist_docs:          # descriptions copied into BigQuery ("Schema" tab)

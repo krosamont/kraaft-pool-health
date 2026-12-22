@@ -2,17 +2,14 @@ version: 2
 
 sources:
   - name: raw
-    description: Raw data loaded by dlt (ingestion/pipeline.py), untransformed.
+    description: Raw data loaded by dlt (ingestion/pipeline.py), untransformed, with the source names (camelCase) and every value as text.
     schema: "{{ env_var('KRAAFT_DATASET') }}"
     # Freshness of the load (not of the events: the test API stops on 2026-09-22).
     # Weekly run: one missed Monday warns, two block.
     freshness:
       warn_after: {count: 8, period: day}
       error_after: {count: 15, period: day}
-    loaded_at_field: >-
-      {{ 'timestamp_seconds(cast(cast(_dlt_load_id as float64) as int64))'
-         if target.type == 'bigquery'
-         else 'to_timestamp(cast(_dlt_load_id as double))' }}
+    loaded_at_field: timestamp_seconds(cast(cast(_dlt_load_id as float64) as int64))
     tables:
       - name: raw_events
         description: >
@@ -21,7 +18,7 @@ sources:
         columns:
           - name: id
             data_tests: [not_null]
-          - name: user_id
+          - name: userId
             data_tests: [not_null]
       - name: raw_pools
         description: Manual export of the product database, replaced on every run.

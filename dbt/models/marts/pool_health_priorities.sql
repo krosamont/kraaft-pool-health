@@ -1,5 +1,5 @@
 -- CS working table, on top of the brief: 1 row per pool and complete week, with
---   1. trends: the rate vs the previous week, and vs the average of the 4, 8 and 12
+--   1. changes: the rate vs the previous week, and vs the average of the 4 and 8
 --      previous weeks;
 --   2. August holiday weeks flagged, not interpreted, and skipped by every comparison
 --      (otherwise the whole back-to-work period would show as "improving");
@@ -11,7 +11,7 @@
 {{
     config(
         materialized='table',
-        tags=['marts', 'health_score', 'cs', 'pii'],
+        tags=['health_score'],
         meta={
             'grain': 'one row per (pool, complete week)',
             'primary_key': ['pool_id', 'week_start'],
@@ -60,13 +60,7 @@ normal_weeks as (
         ) as average_rate_8w,
         count(*) over (
             partition by pool_id order by week_start rows between 8 preceding and 1 preceding
-        ) as weeks_in_8w,
-        avg(usage_rate) over (
-            partition by pool_id order by week_start rows between 12 preceding and 1 preceding
-        ) as average_rate_12w,
-        count(*) over (
-            partition by pool_id order by week_start rows between 12 preceding and 1 preceding
-        ) as weeks_in_12w
+        ) as weeks_in_8w
     from weekly
     where not is_holiday_period
 
@@ -75,7 +69,16 @@ normal_weeks as (
 changes as (
 
     select
-        weekly.*,
+        weekly.week_start,
+        weekly.week_end,
+        weekly.pool_id,
+        weekly.pool_name,
+        weekly.pool_size,
+        weekly.active_users,
+        weekly.usage_rate,
+        weekly.health_status,
+        weekly.is_latest_week,
+        weekly.is_holiday_period,
         normal_weeks.previous_health_status,
         normal_weeks.previous_usage_rate,
         weekly.usage_rate - normal_weeks.previous_usage_rate as usage_rate_change_1w,
@@ -86,10 +89,7 @@ changes as (
         end as usage_rate_change_4w,
         weekly.usage_rate - case
             when normal_weeks.weeks_in_8w = 8 then normal_weeks.average_rate_8w
-        end as usage_rate_change_8w,
-        weekly.usage_rate - case
-            when normal_weeks.weeks_in_12w = 12 then normal_weeks.average_rate_12w
-        end as usage_rate_change_12w
+        end as usage_rate_change_8w
     from weekly
     -- Holiday weeks have no comparison: they stay empty.
     left join normal_weeks
@@ -162,7 +162,7 @@ main_contact as (
         ) as contact_was_active_last_week,
         ranked_admins.admin_count
     from ranked_admins
-    left join {{ ref('stg_user_contacts') }} as contacts
+    left join {{ ref('int_user_contacts') }} as contacts
         on ranked_admins.user_id = contacts.user_id
     where ranked_admins.contact_rank = 1
 
@@ -182,14 +182,8 @@ select
     round(changes.previous_usage_rate, 4) as previous_usage_rate,
     changes.is_holiday_period,
     round(changes.usage_rate_change_1w, 4) as usage_rate_change_1w,
-    {{ trend_label('changes.usage_rate_change_1w', 'changes.is_holiday_period') }} as trend_1w,
     round(changes.usage_rate_change_4w, 4) as usage_rate_change_4w,
-    {{ trend_label('changes.usage_rate_change_4w', 'changes.is_holiday_period') }} as trend_4w,
     round(changes.usage_rate_change_8w, 4) as usage_rate_change_8w,
-    {{ trend_label('changes.usage_rate_change_8w', 'changes.is_holiday_period') }} as trend_8w,
-    -- 12 weeks needs 12 normal weeks of history: empty for now (12 weeks, 3 of holidays).
-    round(changes.usage_rate_change_12w, 4) as usage_rate_change_12w,
-    {{ trend_label('changes.usage_rate_change_12w', 'changes.is_holiday_period') }} as trend_12w,
 
     -- Who CS calls first. Thresholds in dbt_project.yml; the first true condition wins.
     case

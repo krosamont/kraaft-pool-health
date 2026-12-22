@@ -157,3 +157,47 @@ models:
       - dbt_utils.expression_is_true:
           arguments:
             expression: "left_at is null or left_at >= joined_at"
+
+unit_tests:
+  - name: memberships_one_row_per_pair
+    description: >
+      Two rows for the same (user, pool): the latest joinedAt wins; on the same date, the open
+      membership, then the highest role. Exact duplicates give one row.
+    model: stg_pool_memberships
+    given:
+      - input: source('raw', 'raw_pool_memberships')
+        rows:
+          - {userId: u1, poolId: p1, role: member, joinedAt: "2026-01-01T00:00:00Z", leftAt: null}
+          - {userId: u1, poolId: p1, role: admin, joinedAt: "2026-03-01T00:00:00Z", leftAt: null}
+          - {userId: u2, poolId: p1, role: member, joinedAt: "2026-01-01T00:00:00Z", leftAt: null}
+          - {userId: u2, poolId: p1, role: admin, joinedAt: "2026-01-01T00:00:00Z", leftAt: "2026-02-01T00:00:00Z"}
+          - {userId: u3, poolId: p1, role: guest, joinedAt: "2026-01-01T00:00:00Z", leftAt: null}
+          - {userId: u3, poolId: p1, role: guest, joinedAt: "2026-01-01T00:00:00Z", leftAt: null}
+    expect:
+      rows:
+        - {user_id: u1, pool_id: p1, role: admin}
+        - {user_id: u2, pool_id: p1, role: member}
+        - {user_id: u3, pool_id: p1, role: guest}
+
+  - name: events_latest_updated_at_wins
+    description: >
+      Incremental run: an older version of an event arriving in a newer load does not replace
+      the newer version already in the table; a newer version does.
+    model: stg_events
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: this
+        rows:
+          - {event_id: e1, user_id: u1, event_name: view-home, platform: ios, occurred_at: "2026-09-15 10:00:00", updated_at: "2026-09-20 10:00:00", dlt_load_id: "100"}
+          - {event_id: e2, user_id: u1, event_name: view-home, platform: ios, occurred_at: "2026-09-15 10:00:00", updated_at: "2026-09-15 10:00:00", dlt_load_id: "100"}
+      - input: source('raw', 'raw_events')
+        rows:
+          # e1: an older version, in a newer load. e2: a newer version, moved to another user.
+          - {id: e1, userId: u9, name: view_home, platform: ios, occurredAt: "2026-09-15T10:00:00Z", occuredAt: null, updatedAt: "2026-09-16T10:00:00Z", _dlt_load_id: "200"}
+          - {id: e2, userId: u2, name: view-home, platform: ios, occurredAt: "2026-09-15T10:00:00Z", occuredAt: null, updatedAt: "2026-09-21T10:00:00Z", _dlt_load_id: "200"}
+    expect:
+      rows:
+        - {event_id: e1, user_id: u1, dlt_load_id: "200"}
+        - {event_id: e2, user_id: u2, dlt_load_id: "200"}

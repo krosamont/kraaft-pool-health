@@ -6,7 +6,7 @@ endif
 PY  := .venv/bin/python
 DBT := cd dbt && ../.venv/bin/dbt
 
-.PHONY: setup ingest transform run reset lint
+.PHONY: setup ingest transform run reset lint docs
 
 setup:        ## Python environment + dbt packages
 	python3.12 -m venv .venv
@@ -30,3 +30,7 @@ reset:        ## replay everything from scratch
 
 lint:         ## SQL style (SQLFluff)
 	.venv/bin/sqlfluff lint dbt/models
+
+docs:         ## dbt documentation in the browser (localhost:8080), generated from the warehouse
+	$(DBT) docs generate --profiles-dir .
+	$(DBT) docs serve --profiles-dir . --port 8080

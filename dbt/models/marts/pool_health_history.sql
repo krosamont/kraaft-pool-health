@@ -7,7 +7,7 @@
 {{
     config(
         materialized='table',
-        tags=['marts', 'health_score', 'history'],
+        tags=['health_score'],
         meta={
             'grain': 'one row per version of (pool, week)',
             'primary_key': ['pool_id', 'week_start', 'version_number'],

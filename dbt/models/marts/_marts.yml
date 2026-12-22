@@ -118,8 +118,8 @@ models:
 
   - name: pool_health_priorities
     description: >
-      CS working table, on top of the brief: 1 row per pool and complete week, with trends
-      at 1, 4, 8 and 12 weeks, August holidays skipped, a priority (P1 to P3) with its reason,
+      CS working table, on top of the brief: 1 row per pool and complete week, with rate changes
+      over 1, 4 and 8 weeks, August holidays skipped, a priority (P1 to P3) with its reason,
       and the pool's contact. Contains personal data (contact): access to restrict.
     config:
       meta: {contains_pii: true}
@@ -157,20 +157,10 @@ models:
         data_tests: [not_null]
       - name: usage_rate_change_1w
         description: "{{ doc('def_usage_rate_change_1w') }}"
-      - name: trend_1w
-        description: "{{ doc('def_trend') }}"
       - name: usage_rate_change_4w
         description: "{{ doc('def_usage_rate_change_nw') }}"
-      - name: trend_4w
-        description: "{{ doc('def_trend') }}"
       - name: usage_rate_change_8w
         description: "{{ doc('def_usage_rate_change_nw') }}"
-      - name: trend_8w
-        description: "{{ doc('def_trend') }}"
-      - name: usage_rate_change_12w
-        description: "{{ doc('def_usage_rate_change_nw') }}"
-      - name: trend_12w
-        description: "{{ doc('def_trend') }}"
       - name: priority
         description: "{{ doc('def_priority') }}"
         data_tests:
@@ -263,7 +253,7 @@ unit_tests:
           - {week_start: "2026-08-24"}
       - input: ref('int_user_active_weeks')
         rows: []
-      - input: ref('stg_user_contacts')
+      - input: ref('int_user_contacts')
         rows: []
     expect:
       rows:

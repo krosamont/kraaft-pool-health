@@ -1,13 +1,10 @@
 -- CS table: 1 row per pool and complete week.
 -- Fully rebuilt on every run: events arrive up to 27 days late, so past weeks still change,
 -- and 432 rows are recomputed in a second.
--- Model configuration (the only one: dbt_project.yml no longer sets materializations).
--- primary_key: never null, never duplicated (blocking unique / not_null tests in the
--- .yml: dbt build stops and does not build downstream models).
 {{
     config(
         materialized='table',
-        tags=['marts', 'health_score', 'cs'],
+        tags=['health_score'],
         meta={
             'grain': 'one row per (pool, complete week)',
             'primary_key': ['pool_id', 'week_start'],
@@ -18,19 +15,30 @@
 
 with members as (
 
-    select * from {{ ref('int_pool_members_weekly') }}
+    select
+        week_start,
+        week_end,
+        pool_id,
+        user_id
+    from {{ ref('int_pool_members_weekly') }}
 
 ),
 
 active as (
 
-    select * from {{ ref('int_user_active_weeks') }}
+    select
+        user_id,
+        week_start
+    from {{ ref('int_user_active_weeks') }}
 
 ),
 
 pools as (
 
-    select * from {{ ref('snap_pools') }}
+    select
+        pool_id,
+        pool_name
+    from {{ ref('snap_pools') }}
     where dbt_valid_to is null   -- latest version only
 
 ),
@@ -54,9 +62,18 @@ weekly as (
 scored as (
 
     select
-        *,
+        week_start,
+        week_end,
+        pool_id,
+        total_users,
+        active_users,
         active_users / total_users as active_rate,
-        {{ health_status('active_users / total_users') }} as health_status
+        -- The brief's rule. Thresholds inclusive (exactly 80% = green), in dbt_project.yml.
+        case
+            when active_users / total_users >= {{ var('green_threshold') }} then 'green'
+            when active_users / total_users >= {{ var('orange_threshold') }} then 'orange'
+            else 'red'
+        end as health_status
     from weekly
 
 ),
@@ -64,7 +81,13 @@ scored as (
 with_history as (
 
     select
-        *,
+        week_start,
+        week_end,
+        pool_id,
+        total_users,
+        active_users,
+        active_rate,
+        health_status,
         lag(active_rate) over (
             partition by pool_id order by week_start
         ) as previous_active_rate,
@@ -79,9 +102,20 @@ with_history as (
 ranked as (
 
     select
-        *,
-        {{ health_rank('health_status') }} as health_rank,
-        {{ health_rank('previous_health_status') }} as previous_health_rank
+        week_start,
+        week_end,
+        pool_id,
+        total_users,
+        active_users,
+        active_rate,
+        health_status,
+        previous_active_rate,
+        previous_health_status,
+        latest_week_start,
+        case health_status when 'green' then 3 when 'orange' then 2 else 1 end as health_rank,
+        case previous_health_status
+            when 'green' then 3 when 'orange' then 2 when 'red' then 1
+        end as previous_health_rank
     from with_history
 
 )

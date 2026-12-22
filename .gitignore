@@ -10,3 +10,7 @@ dbt/logs/
 logs/
 .DS_Store
 .user.yml
+*.swp
+
+# Product database exports: personal data (names, e-mails), never committed
+data/*.csv

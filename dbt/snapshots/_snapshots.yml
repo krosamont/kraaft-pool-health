@@ -1,17 +1,9 @@
-# Snapshots: keep what the CSV exports and rebuilt tables forget.
-#
-# The CSV files are full exports of today's state, and pool_health_weekly is rebuilt on every
-# run: neither keeps its past. A snapshot is a table dbt appends to on every run. When a row
-# changes, the old version is closed (dbt_valid_to = now) and a new one is added
-# (dbt_valid_from = now, dbt_valid_to empty). A row that disappears from the source is closed
-# too (hard_deletes: invalidate).
-#
-# Downstream models always read the latest version: dbt_valid_to is null. Tests below check
-# there is exactly one latest version per key.
-#
-# Notes: a snapshot only records from its first run on, and only sees changes between two
-# runs (dbt build runs it every Monday). dbt never drops it, even with --full-refresh.
-# It lives in the same dataset as everything else (one dataset only), prefixed snap_.
+# Snapshots keep what the CSV exports and the rebuilt score forget. At every `dbt build`, a
+# changed row gets a new version (dbt_valid_to empty) and its old version is closed
+# (dbt_valid_to = run time); a row that disappears is closed too.
+# Models read the latest version only: where dbt_valid_to is null (tested below).
+# A snapshot records from its first run on, and is never dropped, even by --full-refresh.
+# No personal data in a snapshot.
 snapshots:
   - name: snap_users
     description: History of users (one row per version of each user_id).
@@ -21,7 +13,7 @@ snapshots:
       strategy: check
       check_cols: all
       hard_deletes: invalidate
-      tags: [snapshots, users]
+      tags: [staging]
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -37,7 +29,7 @@ snapshots:
       strategy: check
       check_cols: all
       hard_deletes: invalidate
-      tags: [snapshots, pools]
+      tags: [staging]
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -56,7 +48,7 @@ snapshots:
       strategy: check
       check_cols: all
       hard_deletes: invalidate
-      tags: [snapshots, memberships]
+      tags: [staging]
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -74,7 +66,7 @@ snapshots:
       strategy: check
       check_cols: [total_users, active_users, active_rate, health_status]
       hard_deletes: invalidate
-      tags: [snapshots, health_score]
+      tags: [health_score]
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:

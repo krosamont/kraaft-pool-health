@@ -1,7 +1,7 @@
-"""Load the Kraaft sources (events API + CSV exports) into BigQuery, or DuckDB locally, with dlt.
+"""Load the Kraaft sources (events API + CSV exports) into BigQuery with dlt.
 
-Ingestion is deliberately "dumb": every field is loaded as it arrives, nothing is renamed,
-filtered or deduplicated. All interpretation happens in dbt, where it is versioned, tested and
+Ingestion is deliberately "dumb": every field is loaded as it arrives, under the name the
+source gave it (userId stays userId), as text; nothing is renamed, filtered or deduplicated. All interpretation happens in dbt, where it is versioned, tested and
 can be replayed without calling the API again.
 
 - New fields: a field the source starts sending becomes a new column, automatically. It never
@@ -121,13 +121,15 @@ def kraaft_source(config: dict):
 
 
 def raw_schema() -> dlt.Schema:
-    """The schema the source is loaded with: automatic type detection turned off.
+    """The schema the source is loaded with: names and values kept as received.
 
-    By default dlt converts ISO-looking strings to timestamps: a "+02:00" date would be shifted
-    to UTC and its original text lost. With detection off, every value stays the text it was.
-    (Removing it on the source's schema is not enough: it must be passed to pipeline.run.)
+    - Names: dlt renames columns to snake_case by default (userId -> user_id). The "direct"
+      naming convention keeps the source's names.
+    - Values: dlt converts ISO-looking strings to timestamps by default, so a "+02:00" date
+      would be shifted to UTC and its original text lost. Type detection is turned off.
+    (Changing the source's own schema is not enough: this one must be passed to pipeline.run.)
     """
-    schema = dlt.Schema("kraaft")
+    schema = dlt.Schema("kraaft", normalizers={"names": "direct"})
     for detection in list(schema.settings.get("detections", [])):
         schema.remove_type_detection(detection)
     return schema
@@ -143,19 +145,12 @@ def _bigquery_location(project: str, dataset: str) -> str:
 
 
 def _destination(dataset: str):
-    kind = os.environ.get("KRAAFT_DESTINATION", "bigquery")
-    if kind == "duckdb":
-        return dlt.destinations.duckdb(
-            os.environ.get("KRAAFT_DUCKDB_PATH", str(ROOT / "local.duckdb"))
-        )
-    if kind == "bigquery":
-        # Credentials: gcloud auth application-default login (or a service account in prod).
-        project = os.environ.setdefault(
-            "DESTINATION__BIGQUERY__CREDENTIALS__PROJECT_ID",
-            os.environ.get("KRAAFT_BQ_PROJECT", "kraaft-hiring-sandbox"),
-        )
-        return dlt.destinations.bigquery(location=_bigquery_location(project, dataset))
-    raise SystemExit(f"Unknown KRAAFT_DESTINATION: {kind}")
+    # Credentials: gcloud auth application-default login (or a service account in prod).
+    project = os.environ.setdefault(
+        "DESTINATION__BIGQUERY__CREDENTIALS__PROJECT_ID",
+        os.environ.get("KRAAFT_BQ_PROJECT", "kraaft-hiring-sandbox"),
+    )
+    return dlt.destinations.bigquery(location=_bigquery_location(project, dataset))
 
 
 def _known_columns(pipeline) -> dict[str, set[str]]:
@@ -205,8 +200,7 @@ def main() -> None:
     events_cfg = config["events"]
 
     pipeline = dlt.pipeline(
-        # One state per destination: a DuckDB run does not move the BigQuery position.
-        pipeline_name=f"kraaft_raw_{os.environ.get('KRAAFT_DESTINATION', 'bigquery')}",
+        pipeline_name="kraaft_raw_bigquery",
         destination=_destination(dataset),
         dataset_name=dataset,  # only one dataset allowed: raw tables and dbt models share it
     )

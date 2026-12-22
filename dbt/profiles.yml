@@ -1,6 +1,6 @@
 # Versioned profile: no secrets here, everything comes from the environment (.env).
 kraaft:
-  target: "{{ env_var('KRAAFT_DESTINATION', 'bigquery') }}"
+  target: bigquery
   outputs:
     bigquery:
       type: bigquery
@@ -10,8 +10,3 @@ kraaft:
       threads: 4
       priority: interactive
       job_execution_timeout_seconds: 300
-    duckdb:                    # same pipeline locally, without BigQuery
-      type: duckdb
-      path: "{{ env_var('KRAAFT_DUCKDB_PATH', '../local.duckdb') }}"
-      schema: "{{ env_var('KRAAFT_DATASET') }}"
-      threads: 4

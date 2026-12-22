@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      KRAAFT_DESTINATION: bigquery
       KRAAFT_BQ_PROJECT: kraaft-hiring-sandbox
       KRAAFT_API_TOKEN: ${{ secrets.KRAAFT_API_TOKEN }}
       KRAAFT_DATASET: ${{ secrets.KRAAFT_DATASET }}

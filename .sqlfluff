@@ -3,13 +3,13 @@ dialect = bigquery
 # Jinja templater (no database connection); dbt is stubbed by lint/sqlfluff_libs.
 templater = jinja
 max_line_length = 100
-# AM04: import CTEs "select * from ref()", a dbt convention.
+# AM04 (select * in a query output) is ON; the no-select-star pre-commit hook also refuses
+# select * inside CTEs: every model lists the columns it uses.
 # ST06: column order chosen for readability (keys, measures, flags).
-exclude_rules = AM04, ST06
+exclude_rules = ST06
 
 [sqlfluff:templater:jinja]
 apply_dbt_builtins = True
-load_macros_from_path = dbt/macros
 library_path = lint/sqlfluff_libs
 
 [sqlfluff:templater:jinja:context]

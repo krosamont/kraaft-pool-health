@@ -44,9 +44,85 @@ models:
       - name: week_start
         description: "{{ doc('def_week_start') }}"
         data_tests: [not_null]
-      - name: last_dlt_load_id
-        description: Latest dlt load that contributed an event to this user-week (incremental cursor).
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [user_id, week_start]
+
+  - name: int_user_contacts
+    description: >
+      Name and e-mail of the users whose latest version in snap_users is current, for the CS
+      contact only. Contains personal data.
+    config:
+      meta: {contains_pii: true}
+    columns:
+      - name: user_id
+        description: "{{ doc('def_user_id') }}"
+        data_tests:
+          - unique: {config: {severity: error}}
+          - not_null: {config: {severity: error}}
+      - name: contact_name
+        description: "{{ doc('def_contact') }}"
+      - name: contact_email
+        description: "{{ doc('def_contact') }}"
+
+unit_tests:
+  - name: active_weeks_paris_time_boundaries
+    description: >
+      Weeks are cut at midnight Paris time, not UTC, in summer (UTC+2) and after the switch to
+      winter time on 2026-10-25 (UTC+1). Sunday 23:30 in Paris belongs to the week that ends;
+      Monday 00:30 in Paris, still Sunday in UTC, belongs to the next one.
+    model: int_user_active_weeks
+    given:
+      - input: ref('stg_events')
+        rows:
+          # Summer: Sunday 20 Sept 23:30 Paris = 21:30 UTC; Monday 21 Sept 00:30 Paris = 22:30 UTC.
+          - {event_id: e1, user_id: summer_sunday, event_name: view-home, occurred_at: "2026-09-20 21:30:00"}
+          - {event_id: e2, user_id: summer_monday, event_name: view-home, occurred_at: "2026-09-20 22:30:00"}
+          # Winter: Sunday 25 Oct 23:30 Paris = 22:30 UTC; Monday 26 Oct 00:30 Paris = 23:30 UTC.
+          - {event_id: e3, user_id: winter_sunday, event_name: view-home, occurred_at: "2026-10-25 22:30:00"}
+          - {event_id: e4, user_id: winter_monday, event_name: view-home, occurred_at: "2026-10-25 23:30:00"}
+          # The hour repeated at the switch (02:30 Paris, twice): still Sunday.
+          - {event_id: e5, user_id: winter_switch, event_name: view-home, occurred_at: "2026-10-25 01:30:00"}
+          # Not a home view: ignored.
+          - {event_id: e6, user_id: other_event, event_name: send-message, occurred_at: "2026-09-16 10:00:00"}
+    expect:
+      rows:
+        - {user_id: summer_sunday, week_start: "2026-09-14"}
+        - {user_id: summer_monday, week_start: "2026-09-21"}
+        - {user_id: winter_sunday, week_start: "2026-10-19"}
+        - {user_id: winter_monday, week_start: "2026-10-26"}
+        - {user_id: winter_switch, week_start: "2026-10-19"}
+
+  - name: members_sunday_night_boundaries
+    description: >
+      A user counts in a week if they are in the pool on Sunday night, Paris time. Joining on
+      Sunday 23:30 counts for that week; joining on Monday 00:30 (still Sunday in UTC) does not.
+      Leaving on Sunday 23:30 removes the user from that week; leaving on Monday 00:30 does not.
+    model: int_pool_members_weekly
+    given:
+      - input: ref('int_weeks')
+        rows:
+          - {week_start: "2026-09-14", week_end: "2026-09-20"}
+          - {week_start: "2026-09-21", week_end: "2026-09-27"}
+      - input: ref('snap_pools')
+        rows:
+          - {pool_id: p, created_date: "2026-01-01", archived_date: null, is_internal_pool: false, dbt_valid_to: null}
+      - input: ref('snap_users')
+        rows:
+          - {user_id: joins_sunday, is_kraaft_employee: false, deleted_at: null, dbt_valid_to: null}
+          - {user_id: joins_monday, is_kraaft_employee: false, deleted_at: null, dbt_valid_to: null}
+          - {user_id: leaves_sunday, is_kraaft_employee: false, deleted_at: null, dbt_valid_to: null}
+          - {user_id: leaves_monday, is_kraaft_employee: false, deleted_at: null, dbt_valid_to: null}
+      - input: ref('snap_pool_memberships')
+        rows:
+          - {user_id: joins_sunday, pool_id: p, joined_at: "2026-09-20 21:30:00", left_at: null, dbt_valid_to: null}
+          - {user_id: joins_monday, pool_id: p, joined_at: "2026-09-20 22:30:00", left_at: null, dbt_valid_to: null}
+          - {user_id: leaves_sunday, pool_id: p, joined_at: "2026-01-01 00:00:00", left_at: "2026-09-20 21:30:00", dbt_valid_to: null}
+          - {user_id: leaves_monday, pool_id: p, joined_at: "2026-01-01 00:00:00", left_at: "2026-09-20 22:30:00", dbt_valid_to: null}
+    expect:
+      rows:
+        - {week_start: "2026-09-14", pool_id: p, user_id: joins_sunday}
+        - {week_start: "2026-09-21", pool_id: p, user_id: joins_sunday}
+        - {week_start: "2026-09-21", pool_id: p, user_id: joins_monday}
+        - {week_start: "2026-09-14", pool_id: p, user_id: leaves_monday}

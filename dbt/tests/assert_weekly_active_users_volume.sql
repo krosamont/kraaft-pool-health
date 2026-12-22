@@ -10,7 +10,7 @@ with weekly as (
         week_start,
         count(*) as active_users
     from {{ ref('int_user_active_weeks') }}
-    where week_start in (select week_start from {{ ref('int_weeks') }})
+    where week_start in (select weeks.week_start from {{ ref('int_weeks') }} as weeks)
     group by 1
 
 ),
@@ -30,9 +30,12 @@ compared as (
 
 )
 
-select *
+select
+    week_start,
+    active_users,
+    previous_4_weeks_avg
 from compared
 where
-    week_start = (select max(week_start) from weekly)
+    week_start = (select max(all_weeks.week_start) from weekly as all_weeks)
     and previous_weeks = 4
     and active_users < 0.5 * previous_4_weeks_avg

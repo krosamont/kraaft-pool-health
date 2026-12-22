@@ -5,7 +5,7 @@ repos:
     rev: v5.0.0
     hooks:
       - id: detect-private-key        # private key pasted by mistake
-      - id: check-added-large-files   # DuckDB file or export added by mistake
+      - id: check-added-large-files   # export added by mistake
       - id: check-yaml
         exclude: ^dbt/models/   # dbt .yml files contain Jinja
       - id: end-of-file-fixer
@@ -16,8 +16,13 @@ repos:
         name: no Kraaft API token in the code
         entry: "kft_[A-Za-z0-9]{20,}"
         language: pygrep
+      - id: no-select-star
+        name: no select * in dbt models (list the columns)
+        entry: "(?i)^\\s*select\\s+(distinct\\s+)?\\*|^\\s*(\\w+\\.)?\\*\\s*,?\\s*$"
+        language: pygrep
+        files: ^dbt/(models|tests|snapshots)/.*\.sql$
       - id: sqlfluff-lint
         name: SQL style (SQLFluff)
         entry: .venv/bin/sqlfluff lint
         language: system
-        files: ^dbt/models/.*\.sql$
+        files: ^dbt/(models|tests)/.*\.sql$
