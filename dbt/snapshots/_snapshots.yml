@@ -1,0 +1,83 @@
+# Snapshots: keep what the CSV exports and rebuilt tables forget.
+#
+# The CSV files are full exports of today's state, and pool_health_weekly is rebuilt on every
+# run: neither keeps its past. A snapshot is a table dbt appends to on every run. When a row
+# changes, the old version is closed (dbt_valid_to = now) and a new one is added
+# (dbt_valid_from = now, dbt_valid_to empty). A row that disappears from the source is closed
+# too (hard_deletes: invalidate).
+#
+# Downstream models always read the latest version: dbt_valid_to is null. Tests below check
+# there is exactly one latest version per key.
+#
+# Notes: a snapshot only records from its first run on, and only sees changes between two
+# runs (dbt build runs it every Monday). dbt never drops it, even with --full-refresh.
+# It lives in the same dataset as everything else (one dataset only), prefixed snap_.
+snapshots:
+  - name: snap_users
+    description: History of users (one row per version of each user_id).
+    relation: ref('stg_users')
+    config:
+      unique_key: user_id
+      strategy: check
+      check_cols: all
+      hard_deletes: invalidate
+      tags: [snapshots, users]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [user_id]
+          config:
+            where: "dbt_valid_to is null"   # exactly one latest version per user
+
+  - name: snap_pools
+    description: History of pools (one row per version of each pool_id).
+    relation: ref('stg_pools')
+    config:
+      unique_key: pool_id
+      strategy: check
+      check_cols: all
+      hard_deletes: invalidate
+      tags: [snapshots, pools]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [pool_id]
+          config:
+            where: "dbt_valid_to is null"
+
+  - name: snap_pool_memberships
+    description: >
+      History of memberships (one row per version of each (user, pool)). Keeps what the
+      export overwrites: a role change (admin turned member), a corrected date, a membership
+      removed from the export.
+    relation: ref('stg_pool_memberships')
+    config:
+      unique_key: membership_id
+      strategy: check
+      check_cols: all
+      hard_deletes: invalidate
+      tags: [snapshots, memberships]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [membership_id]
+          config:
+            where: "dbt_valid_to is null"
+
+  - name: snap_pool_health_weekly
+    description: >
+      History of published scores (one row per version of a pool's score for a week). Keeps
+      the score as CS saw it on a given Monday, even after late events changed it.
+    relation: ref('pool_health_weekly')
+    config:
+      unique_key: [pool_id, week_start]
+      strategy: check
+      check_cols: [total_users, active_users, active_rate, health_status]
+      hard_deletes: invalidate
+      tags: [snapshots, health_score]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [pool_id, week_start]
+          config:
+            where: "dbt_valid_to is null"

@@ -1,4 +1,3 @@
-# Charge .env (jeton API, dataset, destination) pour toutes les cibles.
 ifneq (,$(wildcard .env))
 include .env
 export
@@ -7,22 +6,27 @@ endif
 PY  := .venv/bin/python
 DBT := cd dbt && ../.venv/bin/dbt
 
-.PHONY: setup ingest transform run reset
+.PHONY: setup ingest transform run reset lint
 
-setup:            ## environnement Python + paquets dbt
+setup:        ## Python environment + dbt packages
 	python3.12 -m venv .venv
 	.venv/bin/pip install -q --upgrade pip
 	.venv/bin/pip install -q -r requirements.txt
 	$(DBT) deps --profiles-dir .
+	.venv/bin/pre-commit install
 
-ingest:           ## API + CSV -> tables raw_* (events en incrémental)
+ingest:       ## API + CSV -> raw_* (incremental events)
 	$(PY) ingestion/pipeline.py
 
-transform:        ## dbt : modèles + tests
+transform:    ## source freshness, then models and tests
+	$(DBT) source freshness --profiles-dir .
 	$(DBT) build --profiles-dir .
 
-run: ingest transform   ## le run du lundi
+run: ingest transform   ## the Monday run
 
-reset:            ## tout rejouer de zéro
+reset:        ## replay everything from scratch
 	$(PY) ingestion/pipeline.py --full-refresh
 	$(DBT) build --profiles-dir . --full-refresh
+
+lint:         ## SQL style (SQLFluff)
+	.venv/bin/sqlfluff lint dbt/models

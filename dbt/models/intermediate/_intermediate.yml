@@ -1,0 +1,52 @@
+version: 2
+
+models:
+  - name: int_weeks
+    description: >
+      Calendar of complete weeks to score, 1 row per week. The current week is
+      excluded; "current" is determined by the most recent loaded event.
+    columns:
+      - name: week_start
+        description: "{{ doc('def_week_start') }}"
+        data_tests: [unique, not_null]
+      - name: week_end
+        description: "{{ doc('def_week_end') }}"
+
+  - name: int_pool_members_weekly
+    description: >
+      Score denominator: 1 row per pool user and per week.
+      See the definition of total_users in pool_health_weekly.
+    columns:
+      - name: week_start
+        description: "{{ doc('def_week_start') }}"
+        data_tests: [not_null]
+      - name: week_end
+        description: "{{ doc('def_week_end') }}"
+      - name: pool_id
+        description: "{{ doc('def_pool_id') }}"
+        data_tests: [not_null]
+      - name: user_id
+        description: "{{ doc('def_user_id') }}"
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [week_start, pool_id, user_id]
+
+  - name: int_user_active_weeks
+    description: >
+      Score numerator: 1 row per active user and per week. No pool: an event
+      does not say which pool it happened in.
+    columns:
+      - name: user_id
+        description: "{{ doc('def_user_id') }}"
+        data_tests: [not_null]
+      - name: week_start
+        description: "{{ doc('def_week_start') }}"
+        data_tests: [not_null]
+      - name: last_dlt_load_id
+        description: Latest dlt load that contributed an event to this user-week (incremental cursor).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [user_id, week_start]

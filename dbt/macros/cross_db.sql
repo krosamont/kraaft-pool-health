@@ -1,17 +1,14 @@
-{#
-  Petites macros pour que les mêmes modèles tournent sur BigQuery (cible du rendu)
-  et sur DuckDB (développement local, sans accès cloud).
-#}
+{# The few functions that differ between BigQuery (target) and DuckDB (local). #}
 
-{# 'null', 'NULL' et '' des exports manuels -> vrai NULL #}
+{# '', 'null' and 'NULL' from the manual exports -> NULL. #}
 {% macro clean_null(col) -%}
     case when trim({{ col }}) = '' or lower(trim({{ col }})) = 'null' then null else trim({{ col }}) end
 {%- endmacro %}
 
 {#
-  Texte ISO 8601 -> timestamp UTC. Trois formats coexistent dans l'API :
-  '...Z', '...+02:00' et sans fuseau. Sans fuseau = UTC (vérifié : l'écart avec
-  updatedAt, toujours en Z, est alors de quelques secondes comme pour les autres).
+  ISO 8601 text -> UTC timestamp. The API mixes '...Z', '...+02:00' and dates with no offset.
+  No offset = UTC: the gap with updatedAt is then ~2 s, as for other events, versus 2 h if
+  they were read as Paris time.
 #}
 {% macro parse_utc_timestamp(col) -%}
     {%- if target.type == 'bigquery' -%}
@@ -26,7 +23,7 @@
     {%- endif -%}
 {%- endmacro %}
 
-{# timestamp UTC -> date calendaire dans le fuseau métier #}
+{# UTC timestamp -> date in the business time zone (Europe/Paris). #}
 {% macro business_date(col) -%}
     {%- if target.type == 'bigquery' -%}
         date({{ col }}, '{{ var("business_timezone") }}')
@@ -35,7 +32,7 @@
     {%- endif -%}
 {%- endmacro %}
 
-{# date -> lundi de sa semaine #}
+{# Date -> Monday of its week. #}
 {% macro week_start(col) -%}
     {%- if target.type == 'bigquery' -%}
         date_trunc({{ col }}, week(monday))

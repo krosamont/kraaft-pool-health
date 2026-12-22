@@ -1,0 +1,17 @@
+# How to reach each source. Nothing here describes the columns: the pipeline loads every
+# field it receives, as it is, and the warehouse table gains a column when the source gains
+# a field. Interpreting the data (types, renamed fields, duplicates) is dbt's job.
+
+events:
+  table: raw_events
+  endpoint: /events
+  primary_key: id
+  cursor_field: updatedAt        # incremental position: last updatedAt loaded
+  page_size: 500                 # maximum accepted by the API
+
+csv:
+  # Every file matching this pattern is loaded into raw_<file name>, fully replaced on
+  # each run (they are full exports): a new export dropped in data/ is picked up with no
+  # code or configuration change.
+  directory: data
+  pattern: "*.csv"

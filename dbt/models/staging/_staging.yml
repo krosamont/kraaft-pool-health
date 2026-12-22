@@ -1,12 +1,22 @@
 version: 2
 
+# Primary keys: every staging model has one (also declared in the model's config() block).
+# A primary key is tested unique and not_null with severity error: a duplicate or empty key
+# stops `dbt build`, and no downstream model is built from wrong data.
+
 models:
   - name: stg_events
-    description: Events dédoublonnés (1 ligne par event_id), nom d'event et dates normalisés.
+    description: Deduplicated events (1 row per event_id), with normalised event name and dates.
     columns:
       - name: event_id
-        data_tests: [unique, not_null]
+        description: "{{ doc('def_event_id') }} Primary key."
+        data_tests:
+          - unique:
+              config: {severity: error}   # primary key: never duplicated
+          - not_null:
+              config: {severity: error}   # primary key: never empty
       - name: user_id
+        description: "{{ doc('def_user_id') }}"
         data_tests:
           - not_null
           - relationships:
@@ -14,40 +24,100 @@ models:
                 to: ref('stg_users')
                 field: user_id
               config:
-                severity: warn   # quelques events viennent de users absents de l'export
+                # 19 events come from users missing from users.csv: warn.
+                # Above 1,000 (~0.6% of events), the export is probably incomplete:
+                # fail, because the score would no longer be reliable.
+                warn_if: ">0"
+                error_if: ">1000"
       - name: event_name
+        description: "{{ doc('def_event_name') }}"
         data_tests:
           - accepted_values:
               arguments:
                 values: ["view-home", "send-message", "open-report"]
               config:
-                severity: warn   # un nouvel event ne doit pas casser le lundi du CS
+                severity: warn   # a new event must not block the CS table
+      - name: platform
+        description: Platform the event comes from (ios, android or web).
       - name: occurred_at
-        description: Date de l'action, en UTC.
+        description: "{{ doc('def_occurred_at') }}"
         data_tests: [not_null]
       - name: updated_at
+        description: "{{ doc('def_updated_at') }}"
         data_tests: [not_null]
+      - name: dlt_load_id
+        description: "{{ doc('def_dlt_load_id') }}"
+        data_tests: [not_null]
+
+  - name: stg_user_contacts
+    description: >
+      Name and e-mail of each user (latest version), for the CS contact only.
+      Contains personal data: the only staging model that does.
+    config:
+      meta: {contains_pii: true}
+    columns:
+      - name: user_id
+        description: "{{ doc('def_user_id') }}"
+        data_tests:
+          - unique: {config: {severity: error}}
+          - not_null: {config: {severity: error}}
+      - name: contact_name
+        description: Full name of the user. Personal data.
+      - name: contact_email
+        description: E-mail of the user, lower case. Personal data.
 
   - name: stg_users
-    description: Users dédoublonnés, sans donnée personnelle.
+    description: Deduplicated users (1 row per user_id), without name or e-mail.
     columns:
       - name: user_id
-        data_tests: [unique, not_null]
-      - name: is_internal
-        description: Compte d'un salarié Kraaft (e-mail @kraaft.co), exclu du score.
+        description: "{{ doc('def_user_id') }}"
+        data_tests:
+          - unique:
+              config: {severity: error}   # primary key: never duplicated
+          - not_null:
+              config: {severity: error}   # primary key: never empty
+      - name: is_kraaft_employee
+        description: "{{ doc('def_internal_user') }}"
+        data_tests: [not_null]
+      - name: created_at
+        description: Account creation, in UTC.
+      - name: updated_at
+        description: "{{ doc('def_updated_at') }}"
+      - name: deleted_at
+        description: Account deletion, in UTC. Empty if the account is active.
 
   - name: stg_pools
+    description: Pools (client companies), 1 row per pool_id, typed dates, demo pool flagged.
     columns:
       - name: pool_id
-        data_tests: [unique, not_null]
+        description: "{{ doc('def_pool_id') }}"
+        data_tests:
+          - unique:
+              config: {severity: error}   # primary key: never duplicated
+          - not_null:
+              config: {severity: error}   # primary key: never empty
+      - name: pool_name
+        description: "{{ doc('def_pool_name') }}"
       - name: created_date
+        description: Pool creation date.
         data_tests: [not_null]
+      - name: archived_date
+        description: Pool archive date. Empty if the pool is active.
+      - name: is_internal_pool
+        description: True for a Kraaft internal pool (the demo pool), never scored.
 
   - name: stg_pool_memberships
+    description: Deduplicated memberships, 1 row per (user, pool), with join and leave dates.
     columns:
       - name: membership_id
-        data_tests: [unique, not_null]
+        description: Primary key, built from (user_id, pool_id).
+        data_tests:
+          - unique:
+              config: {severity: error}   # primary key: never duplicated
+          - not_null:
+              config: {severity: error}   # primary key: never empty
       - name: user_id
+        description: "{{ doc('def_user_id') }}"
         data_tests:
           - not_null
           - relationships:
@@ -55,6 +125,7 @@ models:
                 to: ref('stg_users')
                 field: user_id
       - name: pool_id
+        description: "{{ doc('def_pool_id') }}"
         data_tests:
           - not_null
           - relationships:
@@ -62,13 +133,27 @@ models:
                 to: ref('stg_pools')
                 field: pool_id
               config:
-                severity: warn   # 3 adhésions pointent vers un pool absent de pools.csv
+                # 3 memberships point to a pool missing from pools.csv: warn.
+                # Above 20, an entire pool is probably missing: fail.
+                warn_if: ">0"
+                error_if: ">20"
       - name: role
+        description: Role in the pool (admin, member or guest).
         data_tests:
           - accepted_values:
               arguments:
                 values: ["admin", "member", "guest"]
+      - name: joined_at
+        description: Pool join time, in UTC.
+        data_tests: [not_null]
+      - name: left_at
+        description: Pool leave time, in UTC. Empty if the person is still a member.
     data_tests:
+      # Natural key: one membership per (user, pool). Same guarantee as membership_id,
+      # written in business terms.
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [user_id, pool_id]
       - dbt_utils.expression_is_true:
           arguments:
             expression: "left_at is null or left_at >= joined_at"

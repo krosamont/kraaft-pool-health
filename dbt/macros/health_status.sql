@@ -1,12 +1,13 @@
-{# La règle du CS, à un seul endroit. Seuils inclus : 80 % pile = vert, 50 % pile = orange. #}
+{# CS rule. Thresholds are inclusive (exactly 80% = green), set in dbt_project.yml. #}
 {% macro health_status(rate) -%}
     case
-        when {{ rate }} >= {{ var('green_threshold') }} then 'vert'
+        when {{ rate }} >= {{ var('green_threshold') }} then 'green'
         when {{ rate }} >= {{ var('orange_threshold') }} then 'orange'
-        else 'rouge'
+        else 'red'
     end
 {%- endmacro %}
 
+{# Rank of a colour, to compare two weeks. #}
 {% macro health_rank(status) -%}
-    case {{ status }} when 'vert' then 3 when 'orange' then 2 when 'rouge' then 1 end
+    case {{ status }} when 'green' then 3 when 'orange' then 2 when 'red' then 1 end
 {%- endmacro %}

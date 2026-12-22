@@ -1,0 +1,45 @@
+# Monday run: incremental ingestion then dbt build, every Monday at 6 am (Paris time).
+# Alerting: if a step fails (API down, schema contract violated, blocking test), GitHub sends
+# a failure email, and last week's table stays in place for the CS team.
+#
+# The runner starts empty every time: dlt reads its incremental position back from the
+# _dlt_pipeline_state table in BigQuery, so the incremental load continues with no local state.
+#
+# Repository secrets to create: KRAAFT_API_TOKEN, KRAAFT_DATASET, GCP_SA_KEY (JSON key of a
+# service account with BigQuery Data Editor on the dataset and Job User on the project).
+name: weekly-run
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"   # 04:00 UTC = 6 am in Paris in summer, 5 am in winter
+  workflow_dispatch:       # manual run from the Actions tab
+
+concurrency: weekly-run    # never two runs at once on the same state
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KRAAFT_DESTINATION: bigquery
+      KRAAFT_BQ_PROJECT: kraaft-hiring-sandbox
+      KRAAFT_API_TOKEN: ${{ secrets.KRAAFT_API_TOKEN }}
+      KRAAFT_DATASET: ${{ secrets.KRAAFT_DATASET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - run: pip install -r requirements.txt
+      - name: Ingestion (API + CSV)
+        run: python ingestion/pipeline.py
+      - name: Models and tests
+        working-directory: dbt
+        run: |
+          dbt deps --profiles-dir .
+          dbt source freshness --profiles-dir .
+          dbt build --profiles-dir .

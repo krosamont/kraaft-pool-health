@@ -1,7 +1,21 @@
--- Les semaines COMPLÈTES à scorer (lundi -> dimanche, heure de Paris).
--- La semaine en cours est exclue : un score sur 2 jours ferait passer tout le monde en rouge.
--- « En cours » se lit sur la fraîcheur des données (dernier updated_at chargé), pas sur
--- l'horloge : si l'ingestion s'arrête, on ne fabrique pas de semaines vides toutes rouges.
+-- Complete weeks to score (Monday -> Sunday, Europe/Paris).
+-- The current week is excluded, and "current" is based on data freshness rather than the
+-- clock: a broken ingestion does not produce empty, all-red weeks.
+-- Model configuration (the only one: dbt_project.yml no longer sets materializations).
+-- primary_key: never null, never duplicated (blocking unique / not_null tests in the
+-- .yml: dbt build stops and does not build downstream models).
+{{
+    config(
+        materialized='view',
+        tags=['intermediate', 'calendar'],
+        meta={
+            'grain': 'one row per complete week',
+            'primary_key': ['week_start'],
+            'contains_pii': false,
+        },
+    )
+}}
+
 with spine as (
 
     {{ dbt_utils.date_spine(

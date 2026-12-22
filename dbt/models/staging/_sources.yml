@@ -2,21 +2,30 @@ version: 2
 
 sources:
   - name: raw
-    description: Données brutes chargées par dlt (ingestion/pipeline.py), sans aucune transformation.
+    description: Raw data loaded by dlt (ingestion/pipeline.py), untransformed.
     schema: "{{ env_var('KRAAFT_DATASET') }}"
+    # Freshness of the load (not of the events: the test API stops on 2026-09-22).
+    # Weekly run: one missed Monday warns, two block.
+    freshness:
+      warn_after: {count: 8, period: day}
+      error_after: {count: 15, period: day}
+    loaded_at_field: >-
+      {{ 'timestamp_seconds(cast(cast(_dlt_load_id as float64) as int64))'
+         if target.type == 'bigquery'
+         else 'to_timestamp(cast(_dlt_load_id as double))' }}
     tables:
       - name: raw_events
         description: >
-          Journal append-only des events de l'API. Un même id peut apparaître plusieurs fois
-          (pagination qui se chevauche, event modifié ou arrivé en retard).
+          API events, appended incrementally on updatedAt. The same id can appear several
+          times (overlapping pages, updated event): stg_events deduplicates.
         columns:
           - name: id
             data_tests: [not_null]
           - name: user_id
             data_tests: [not_null]
       - name: raw_pools
-        description: Export manuel de la base produit (remplacé à chaque run).
+        description: Manual export of the product database, replaced on every run.
       - name: raw_users
-        description: Export manuel de la base produit (remplacé à chaque run). Contient des doublons d'id.
+        description: Manual export of the product database, replaced on every run. Contains duplicate ids.
       - name: raw_pool_memberships
-        description: Export manuel de la base produit (remplacé à chaque run). Contient des lignes en double.
+        description: Manual export of the product database, replaced on every run. Contains duplicate rows.

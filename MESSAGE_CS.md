@@ -1,9 +1,9 @@
-# Message à l'équipe CS — semaine du 14 au 20 septembre 2026
+# Message to the CS team — week of 14 to 20 September 2026
 
-Bonjour l'équipe 👋 Voici ce que dit le tableau « santé des clients » pour la semaine dernière (14-20 septembre) :
+Hi team 👋 Here is what the "customer health" dashboard says for last week (14-20 September):
 
-1. Sur 37 clients, **11 sont au vert, 17 à l'orange et 9 au rouge**. On est revenu à peu près au niveau de début juillet : le trou d'août, où presque tout le monde était au rouge, venait des congés et pas d'un décrochage.
-2. **À appeler en priorité : mordor-terrassement** (183 utilisateurs). Fin juin, 83 % ouvraient l'appli dans la semaine ; ils sont 35 % aujourd'hui, et contrairement aux autres ce client n'est jamais remonté après l'été.
-3. **thule-serrurerie**, arrivé le 1er septembre : aucun de ses 6 utilisateurs n'a ouvert l'appli en trois semaines, le démarrage n'a pas pris. Et **krypton-isolation** a chuté d'un coup, de 61 % à 36 % en une semaine.
-4. **atlantide-construction**, notre plus gros client (409 utilisateurs), est au rouge mais ne décroche pas : il tourne autour de 40 % depuis juin. C'est son rythme habituel, pas une alerte nouvelle.
-5. La bonne nouvelle : **olympe-charpente** est passé d'environ 40 % à 89 % depuis fin août. Ça vaut le coup de leur demander ce qu'ils ont changé.
+1. Out of 37 customers, **11 are green, 17 orange and 9 red**. We are back to roughly the level of early July: the August dip, when almost everyone was red, was due to the holidays, not to customers dropping off.
+2. **Call first: mordor-terrassement** (183 users). At the end of June, 83% opened the app during the week; today it is 35%, and unlike the others this customer never recovered after the summer.
+3. **thule-serrurerie**, onboarded on 1 September: none of its 6 users has opened the app in three weeks, so onboarding has not taken off. And **krypton-isolation** dropped suddenly, from 61% to 36% in one week.
+4. **atlantide-construction**, our largest customer (409 users), is red but is not dropping off: it has hovered around 40% since June. That is its usual pace, not a new alert.
+5. The good news: **olympe-charpente** went from about 40% to 89% since the end of August. Worth asking them what they changed.

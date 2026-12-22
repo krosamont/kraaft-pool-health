@@ -1,0 +1,52 @@
+[sqlfluff]
+dialect = bigquery
+# Jinja templater (no database connection); dbt is stubbed by lint/sqlfluff_libs.
+templater = jinja
+max_line_length = 100
+# AM04: import CTEs "select * from ref()", a dbt convention.
+# ST06: column order chosen for readability (keys, measures, flags).
+exclude_rules = AM04, ST06
+
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = True
+load_macros_from_path = dbt/macros
+library_path = lint/sqlfluff_libs
+
+[sqlfluff:templater:jinja:context]
+health_event_name = view-home
+green_threshold = 0.8
+orange_threshold = 0.5
+business_timezone = Europe/Paris
+internal_email_domain = kraaft.co
+first_week = 2026-06-29
+excluded_pool_names = kraaft-demo
+
+[sqlfluff:indentation]
+tab_space_size = 4
+indented_joins = False
+indented_using_on = True
+indented_on_contents = False
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.types]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:aliasing.table]
+aliasing = explicit
+
+[sqlfluff:rules:aliasing.column]
+aliasing = explicit
+
+[sqlfluff:rules:layout.commas]
+line_position = trailing
+
+[sqlfluff:rules:ambiguous.column_references]
+group_by_and_order_by_style = consistent

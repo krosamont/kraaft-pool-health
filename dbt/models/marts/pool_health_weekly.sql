@@ -1,4 +1,21 @@
--- La table que le CS ouvre le lundi : 1 ligne par pool et par semaine complète.
+-- CS table: 1 row per pool and complete week.
+-- Fully rebuilt on every run: events arrive up to 27 days late, so past weeks still change,
+-- and 432 rows are recomputed in a second.
+-- Model configuration (the only one: dbt_project.yml no longer sets materializations).
+-- primary_key: never null, never duplicated (blocking unique / not_null tests in the
+-- .yml: dbt build stops and does not build downstream models).
+{{
+    config(
+        materialized='table',
+        tags=['marts', 'health_score', 'cs'],
+        meta={
+            'grain': 'one row per (pool, complete week)',
+            'primary_key': ['pool_id', 'week_start'],
+            'contains_pii': false,
+        },
+    )
+}}
+
 with members as (
 
     select * from {{ ref('int_pool_members_weekly') }}
@@ -13,7 +30,8 @@ active as (
 
 pools as (
 
-    select * from {{ ref('stg_pools') }}
+    select * from {{ ref('snap_pools') }}
+    where dbt_valid_to is null   -- latest version only
 
 ),
 
@@ -47,34 +65,47 @@ with_history as (
 
     select
         *,
-        lag(active_rate) over (partition by pool_id order by week_start) as previous_active_rate,
-        lag(health_status) over (partition by pool_id order by week_start) as previous_health_status,
+        lag(active_rate) over (
+            partition by pool_id order by week_start
+        ) as previous_active_rate,
+        lag(health_status) over (
+            partition by pool_id order by week_start
+        ) as previous_health_status,
         max(week_start) over () as latest_week_start
     from scored
+
+),
+
+ranked as (
+
+    select
+        *,
+        {{ health_rank('health_status') }} as health_rank,
+        {{ health_rank('previous_health_status') }} as previous_health_rank
+    from with_history
 
 )
 
 select
-    with_history.week_start,
-    with_history.week_end,
-    with_history.pool_id,
+    ranked.week_start,
+    ranked.week_end,
+    ranked.pool_id,
     pools.pool_name,
-    with_history.total_users,
-    with_history.active_users,
-    with_history.total_users - with_history.active_users as inactive_users,
-    round(with_history.active_rate, 4) as active_rate,
-    with_history.health_status,
-    round(with_history.previous_active_rate, 4) as previous_active_rate,
-    with_history.previous_health_status,
-    round(with_history.active_rate - with_history.previous_active_rate, 4) as active_rate_change,
+    ranked.total_users,
+    ranked.active_users,
+    ranked.total_users - ranked.active_users as inactive_users,
+    -- Rounded for display; the colour is computed on the exact value.
+    round(ranked.active_rate, 4) as active_rate,
+    ranked.health_status,
+    round(ranked.previous_active_rate, 4) as previous_active_rate,
+    ranked.previous_health_status,
+    round(ranked.active_rate - ranked.previous_active_rate, 4) as active_rate_change,
     case
-        when with_history.previous_health_status is null then 'nouveau'
-        when {{ health_rank('with_history.health_status') }}
-            < {{ health_rank('with_history.previous_health_status') }} then 'en baisse'
-        when {{ health_rank('with_history.health_status') }}
-            > {{ health_rank('with_history.previous_health_status') }} then 'en hausse'
+        when ranked.previous_health_rank is null then 'new'
+        when ranked.health_rank < ranked.previous_health_rank then 'declining'
+        when ranked.health_rank > ranked.previous_health_rank then 'improving'
         else 'stable'
     end as health_trend,
-    with_history.week_start = with_history.latest_week_start as is_latest_week
-from with_history
-inner join pools on with_history.pool_id = pools.pool_id
+    ranked.week_start = ranked.latest_week_start as is_latest_week
+from ranked
+inner join pools on ranked.pool_id = pools.pool_id

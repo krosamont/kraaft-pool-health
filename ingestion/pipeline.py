@@ -1,68 +1,72 @@
-"""Ingestion des sources brutes Kraaft vers BigQuery (ou DuckDB en local) avec dlt.
+"""Load the Kraaft sources (events API + CSV exports) into BigQuery, or DuckDB locally, with dlt.
 
-Deux sources :
-  - l'API events  -> table raw_events            (append incrémental sur updatedAt)
-  - les 3 CSV     -> raw_pools / raw_users / raw_pool_memberships (remplacement complet)
+Ingestion is deliberately "dumb": every field is loaded as it arrives, nothing is renamed,
+filtered or deduplicated. All interpretation happens in dbt, where it is versioned, tested and
+can be replayed without calling the API again.
 
-Principe : on charge les données TELLES QUELLES (tout en texte, doublons compris).
-Tout le nettoyage (dédoublonnage, dates, noms d'events) se fait dans dbt, là où il est
-visible, versionné et testé.
+- New fields: a field the source starts sending becomes a new column, automatically. It never
+  blocks the run; it is reported at the end of the run.
+- New CSV exports: every file matching the pattern in ingestion/sources.yml is loaded.
+- Where to reach each source (endpoint, cursor, files) lives in ingestion/sources.yml.
 
-Usage :
-    python ingestion/pipeline.py                 # incrémental (events) + CSV
-    python ingestion/pipeline.py --full-refresh  # repart de zéro
+    python ingestion/pipeline.py                 # incremental (events) + CSV files
+    python ingestion/pipeline.py --full-refresh  # start from scratch
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import os
 from pathlib import Path
 from typing import Iterator
 
 import dlt
+import yaml
 from dlt.sources.helpers import requests as dlt_requests
 from dlt.sources.helpers.rest_client import RESTClient
 from dlt.sources.helpers.rest_client.auth import BearerTokenAuth
 from dlt.sources.helpers.rest_client.paginators import JSONResponseCursorPaginator
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-
+SOURCES_CONFIG = Path(__file__).resolve().parent / "sources.yml"
 API_BASE_URL = os.environ.get(
-    "KRAAFT_API_BASE_URL",
-    "https://events-api-1071381690504.europe-west1.run.app/v1",
+    "KRAAFT_API_BASE_URL", "https://events-api-1071381690504.europe-west1.run.app/v1"
 )
-PAGE_SIZE = 500  # maximum accepté par l'API
-
-# Toutes les colonnes brutes sont chargées en texte : les formats de date de l'API
-# ne sont pas homogènes et les CSV contiennent des "null" littéraux. On ne veut pas
-# que dlt devine un type et crée des colonnes variantes ; le typage se fait dans dbt.
-def _text() -> dict:
-    return {"data_type": "text", "nullable": True}
 
 
-EVENT_COLUMNS = {
-    c: _text()
-    for c in ("id", "name", "userId", "platform", "updatedAt", "occuredAt", "occurredAt")
-    # NB : l'API a renommé occuredAt -> occurredAt en cours de route (24/08/2026).
-    # On déclare les deux pour que les deux colonnes existent toujours côté dbt.
-}
+def load_config(path: Path = SOURCES_CONFIG) -> dict:
+    return yaml.safe_load(path.read_text())
+
+
+def as_text(row: dict) -> dict:
+    """Store every value as text, unchanged.
+
+    Values are not interpreted: dates stay in whatever format the source used, "null" strings
+    stay "null". Storing everything as text keeps the raw schema stable (dlt would otherwise
+    guess a type per column and create variant columns when the guess changes). Nested
+    values are kept as JSON text in one column instead of being split into child tables.
+    """
+    for field, value in row.items():
+        if isinstance(value, (dict, list)):
+            row[field] = json.dumps(value, ensure_ascii=False)
+        elif value is not None and not isinstance(value, str):
+            row[field] = str(value)
+    return row
 
 
 def _api_client() -> RESTClient:
     token = os.environ.get("KRAAFT_API_TOKEN")
     if not token:
-        raise SystemExit("KRAAFT_API_TOKEN manquant (voir .env.example)")
-    # Le client HTTP de dlt réessaie tout seul sur 429 (en respectant Retry-After)
-    # et sur les 5xx (l'API renvoie de temps en temps des 503 "upstream timeout").
+        raise SystemExit("KRAAFT_API_TOKEN is missing (see .env.example)")
+    # Retries on 429 (honouring Retry-After) and on the API's intermittent 503s.
     session = dlt_requests.Client(
         request_timeout=60,
         request_max_attempts=10,
         request_backoff_factor=1,
         respect_retry_after_header=True,
-        raise_for_status=False,  # RESTClient lève lui-même l'erreur une fois les essais épuisés
+        raise_for_status=False,
     ).session
     return RESTClient(
         base_url=API_BASE_URL,
@@ -73,60 +77,64 @@ def _api_client() -> RESTClient:
     )
 
 
-@dlt.resource(
-    name="raw_events",
-    write_disposition="append",
-    primary_key="id",
-    columns=EVENT_COLUMNS,
-)
-def events(
-    updated_at=dlt.sources.incremental("updatedAt"),
-) -> Iterator[list[dict]]:
-    """Events de l'app, en append incrémental.
+def events_resource(cfg: dict):
+    """Events, appended incrementally on the cursor field (updatedAt).
 
-    - 1er run : tout l'historique. Runs suivants : seulement ce qui a été créé OU modifié
-      depuis le dernier updatedAt chargé (paramètre updated_since de l'API).
-    - Un event modifié ou arrivé en retard revient donc une 2e fois : la table brute est un
-      journal, et c'est stg_events (dbt) qui garde la dernière version de chaque id.
-    - La pagination de l'API se chevauche (une même ligne peut sortir sur 2 pages) :
-      même traitement, dédoublonnage dans dbt.
+    - updatedAt rather than occurredAt: some events arrive up to 27 days late.
+    - append rather than merge: dlt's BigQuery merge needs a staging dataset, which the brief
+      does not allow. The table is therefore a log; stg_events keeps the latest version.
+    - updated_since is inclusive: dlt drops the boundary events it has already seen.
+    - The position only moves forward after a successful run; it is stored locally and in
+      _dlt_pipeline_state, so a fresh machine (Airflow worker, CI runner) resumes correctly.
     """
-    params: dict = {"limit": PAGE_SIZE}
-    if updated_at.last_value:
-        params["updated_since"] = updated_at.last_value
-    yield from _api_client().paginate("/events", params=params)
+
+    @dlt.resource(name=cfg["table"], write_disposition="append", primary_key=cfg["primary_key"])
+    def events(cursor=dlt.sources.incremental(cfg["cursor_field"])) -> Iterator[list[dict]]:
+        params: dict = {"limit": cfg.get("page_size", 500)}
+        if cursor.last_value:
+            params["updated_since"] = cursor.last_value
+        yield from _api_client().paginate(cfg["endpoint"], params=params)
+
+    return events.add_map(as_text, insert_at=1)
 
 
-def _csv_resource(table: str, filename: str):
-    path = DATA_DIR / filename
-    with path.open(newline="", encoding="utf-8") as f:
-        header = next(csv.reader(f))
+def csv_resources(cfg: dict) -> list:
+    """One resource per CSV export found, fully replaced on every run (full exports)."""
+    files = sorted((ROOT / cfg["directory"]).glob(cfg["pattern"]))
+    if not files:
+        raise SystemExit(f"No file matches {cfg['directory']}/{cfg['pattern']}")
+    resources = []
+    for path in files:
 
-    @dlt.resource(
-        name=table,
-        write_disposition="replace",  # export complet à chaque fois -> on remplace
-        columns={c: _text() for c in header},
-    )
-    def _rows() -> Iterator[dict]:
-        with path.open(newline="", encoding="utf-8") as f:
-            yield from csv.DictReader(f)
+        @dlt.resource(name=f"raw_{path.stem}", write_disposition="replace")
+        def rows(path: Path = path) -> Iterator[dict]:
+            with path.open(newline="", encoding="utf-8") as f:
+                yield from csv.DictReader(f)
 
-    return _rows
+        resources.append(rows.add_map(as_text, insert_at=1))
+    return resources
 
 
 @dlt.source(name="kraaft")
-def kraaft_source():
-    return [
-        events,
-        _csv_resource("raw_pools", "pools.csv"),
-        _csv_resource("raw_users", "users.csv"),
-        _csv_resource("raw_pool_memberships", "pool_memberships.csv"),
-    ]
+def kraaft_source(config: dict):
+    return [events_resource(config["events"]), *csv_resources(config["csv"])]
+
+
+def raw_schema() -> dlt.Schema:
+    """The schema the source is loaded with: automatic type detection turned off.
+
+    By default dlt converts ISO-looking strings to timestamps: a "+02:00" date would be shifted
+    to UTC and its original text lost. With detection off, every value stays the text it was.
+    (Removing it on the source's schema is not enough: it must be passed to pipeline.run.)
+    """
+    schema = dlt.Schema("kraaft")
+    for detection in list(schema.settings.get("detections", [])):
+        schema.remove_type_detection(detection)
+    return schema
 
 
 def _bigquery_location(project: str, dataset: str) -> str:
-    """Région du dataset existant. dlt suppose "US" par défaut, et un job lancé dans la
-    mauvaise région échoue : on la lit donc sur le dataset (qu'on n'a pas le droit de créer)."""
+    # dlt assumes "US"; a job started outside the dataset's region fails.
     if os.environ.get("KRAAFT_BQ_LOCATION"):
         return os.environ["KRAAFT_BQ_LOCATION"]
     from google.cloud import bigquery
@@ -137,45 +145,95 @@ def _bigquery_location(project: str, dataset: str) -> str:
 def _destination(dataset: str):
     kind = os.environ.get("KRAAFT_DESTINATION", "bigquery")
     if kind == "duckdb":
-        db_path = os.environ.get("KRAAFT_DUCKDB_PATH", str(ROOT / "local.duckdb"))
-        return dlt.destinations.duckdb(db_path)
+        return dlt.destinations.duckdb(
+            os.environ.get("KRAAFT_DUCKDB_PATH", str(ROOT / "local.duckdb"))
+        )
     if kind == "bigquery":
-        # Authentification par `gcloud auth application-default login` (ADC).
-        os.environ.setdefault(
+        # Credentials: gcloud auth application-default login (or a service account in prod).
+        project = os.environ.setdefault(
             "DESTINATION__BIGQUERY__CREDENTIALS__PROJECT_ID",
             os.environ.get("KRAAFT_BQ_PROJECT", "kraaft-hiring-sandbox"),
         )
-        project = os.environ["DESTINATION__BIGQUERY__CREDENTIALS__PROJECT_ID"]
         return dlt.destinations.bigquery(location=_bigquery_location(project, dataset))
-    raise SystemExit(f"KRAAFT_DESTINATION inconnue : {kind}")
+    raise SystemExit(f"Unknown KRAAFT_DESTINATION: {kind}")
+
+
+def _known_columns(pipeline) -> dict[str, set[str]]:
+    """Columns dlt knows for each table, from its stored schema (empty on a first run)."""
+    try:
+        schema = pipeline.default_schema
+    except Exception:  # no schema yet
+        return {}
+    return {
+        name: {c for c in schema.get_table_columns(name) if not c.startswith("_dlt")}
+        for name in schema.data_table_names()
+    }
+
+
+def _report_new_columns(before: dict[str, set[str]], after: dict[str, set[str]]) -> None:
+    """Report columns that appeared during this run in tables that already existed."""
+    new = {t: sorted(after[t] - before[t]) for t in after if t in before and after[t] - before[t]}
+    if not new:
+        return
+    print("\nWARNING: the source sent new field(s), loaded as new column(s):")
+    for table, columns in sorted(new.items()):
+        print(f"  - {table}: {', '.join(columns)}")
+    print("Nothing is lost and dbt is unaffected. Use them in a staging model when needed.")
+    # In GitHub Actions or Airflow logs, also emit a machine-readable line.
+    for table, columns in sorted(new.items()):
+        print(f"::warning title=New columns in {table}::{', '.join(columns)}")
+
+
+def _events_position(pipeline, cfg: dict) -> str | None:
+    try:
+        return pipeline.state["sources"]["kraaft"]["resources"][cfg["table"]]["incremental"][
+            cfg["cursor_field"]
+        ]["last_value"]
+    except KeyError:
+        return None
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--full-refresh",
-        action="store_true",
-        help="supprime les tables brutes et l'état incrémental, puis recharge tout",
-    )
+    parser.add_argument("--full-refresh", action="store_true", help="reload everything from scratch")
     args = parser.parse_args()
 
     dataset = os.environ.get("KRAAFT_DATASET")
     if not dataset:
-        raise SystemExit("KRAAFT_DATASET manquant (voir .env.example)")
+        raise SystemExit("KRAAFT_DATASET is missing (see .env.example)")
+    config = load_config()
+    events_cfg = config["events"]
 
     pipeline = dlt.pipeline(
-        # un état local par destination : un test DuckDB ne perturbe pas l'incrémental BigQuery
+        # One state per destination: a DuckDB run does not move the BigQuery position.
         pipeline_name=f"kraaft_raw_{os.environ.get('KRAAFT_DESTINATION', 'bigquery')}",
         destination=_destination(dataset),
-        dataset_name=dataset,  # un seul dataset autorisé : brut et dbt cohabitent
+        dataset_name=dataset,  # only one dataset allowed: raw tables and dbt models share it
     )
-    info = pipeline.run(
-        kraaft_source(),
-        refresh="drop_sources" if args.full_refresh else None,
-    )
+    before = None if args.full_refresh else _events_position(pipeline, events_cfg)
+    columns_before = {} if args.full_refresh else _known_columns(pipeline)
+
+    if args.full_refresh:
+        # write_disposition="replace" on top of drop_sources: if the local state is lost,
+        # drop_sources does not know what to drop and the history would be appended twice.
+        info = pipeline.run(
+            kraaft_source(config),
+            schema=raw_schema(),
+            refresh="drop_sources",
+            write_disposition="replace",
+        )
+    else:
+        info = pipeline.run(kraaft_source(config), schema=raw_schema())
     print(info)
+
     counts = pipeline.last_trace.last_normalize_info.row_counts
-    print("Lignes chargées :", {k: v for k, v in counts.items() if not k.startswith("_dlt")})
+    print("Rows loaded:", {k: v for k, v in counts.items() if not k.startswith("_dlt")})
+    after = _events_position(pipeline, events_cfg)
+    print(f"Events: resumed from {before or 'the beginning'} -> {after} "
+          f"({counts.get(events_cfg['table'], 0)} new or updated)")
+    _report_new_columns(columns_before, _known_columns(pipeline))
+    if before and after and after < before:
+        raise SystemExit("The incremental position went backwards: check the load")
 
 
 if __name__ == "__main__":

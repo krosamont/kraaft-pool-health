@@ -1,99 +1,258 @@
-# Santé des pools — test technique Analytics Engineer (Kraaft)
+# Pool health — Analytics Engineer take-home (Kraaft)
 
-Chaque lundi, l'équipe CS veut savoir quels clients décrochent. Ce repo construit la table
-`pool_health_weekly` : **1 ligne par pool et par semaine**, avec la part des utilisateurs du pool
-qui ont ouvert l'accueil de l'app (`view-home`) et la couleur qui en découle (vert ≥ 80 %,
-orange ≥ 50 %, rouge sinon).
+Every Monday, the CS team wants to know which customers are disengaging. This repo builds
+`pool_health_weekly`: **1 row per pool and per complete week**, with the share of the pool's users who
+opened the home screen (`view-home`) and the resulting colour (green ≥ 80%, orange ≥ 50%, red otherwise).
+On top of the brief, `pool_health_priorities` tells CS **who to call first, why, and whom to ask for**.
 
 ```
-API events ─┐                                   dbt
-            ├─ dlt (Python) ─► raw_* ─► stg_* ─► int_* ─► pool_health_weekly ─► Metabase
-3 CSV ──────┘
+Events API ─┐                       dbt                     ┌─► pool_health_weekly      (the brief)
+            ├─ dlt ─► raw_* ─► stg_* ─► snap_* ─► int_* ─────┼─► pool_health_priorities  (CS: who to call)
+CSV exports ┘  (raw, as received)   (history)               └─► pool_health_history     (published scores)
 ```
 
-- Le raisonnement, les pièges trouvés dans les données et les choix : [NOTE_EXPLICATIVE.md](NOTE_EXPLICATIVE.md)
-- Le message à l'équipe CS : [MESSAGE_CS.md](MESSAGE_CS.md)
+Message to the CS team: [MESSAGE_CS.md](MESSAGE_CS.md).
 
-## Lancer le pipeline
+## Running the pipeline
 
-Prérequis : Python 3.12, `make`, et pour BigQuery `gcloud auth application-default login`
-avec le compte Google qui a accès à `kraaft-hiring-sandbox`.
+Requirements: Python 3.12, `make`, and `gcloud auth application-default login` with an account that has
+access to `kraaft-hiring-sandbox`.
 
 ```bash
-cp .env.example .env     # renseigner KRAAFT_API_TOKEN et KRAAFT_DATASET
-make setup               # venv + dépendances + paquets dbt
-make run                 # ingestion (incrémentale) puis dbt build (modèles + tests)
-make reset               # tout rejouer de zéro : tables brutes supprimées et rechargées
+cp .env.example .env     # set KRAAFT_API_TOKEN and KRAAFT_DATASET
+make setup               # venv, dependencies, dbt packages, pre-commit hooks
+make run                 # incremental ingestion, source freshness, dbt build (models + tests)
+make reset               # replay everything from scratch
+make lint                # SQL style (SQLFluff)
 ```
 
-`make run` est la commande du lundi : elle ne redemande à l'API que les events créés ou modifiés
-depuis le dernier chargement, recharge les 3 CSV, puis reconstruit et teste les modèles.
-Comptez environ 3 minutes pour un chargement complet (l'API limite le débit), quelques secondes ensuite.
+`make run` is the Monday run: only events created or updated since the last load are requested from the
+API, the CSV files are reloaded, then the models are rebuilt and tested. A first load takes about
+3 minutes (rate limit); later runs take a few seconds.
 
-**Sans BigQuery** : mettre `KRAAFT_DESTINATION=duckdb` et `KRAAFT_DATASET=kraaft_local` dans `.env`.
-Les mêmes commandes font tourner tout le pipeline dans un fichier `local.duckdb`.
+Without BigQuery: `KRAAFT_DESTINATION=duckdb` and `KRAAFT_DATASET=kraaft_local` in `.env` run the same
+pipeline into a local `local.duckdb` file.
 
-## Ce que contient le repo
+In Metabase: `pool_health_weekly` filtered on `is_latest_week = true`, sorted by `active_rate`; or the
+priorities below.
 
-| Chemin | Rôle |
+## Monday priorities (`pool_health_priorities`)
+
+1 row per pool and complete week, with the rate compared to the previous week and to the average of the
+4, 8 and 12 previous weeks, a priority and its reason, and the pool's contact (the admin who used the app
+most recently). August site-closure weeks are flagged, get no priority, and are skipped by every
+comparison. Rules and thresholds are in `dbt_project.yml`, to validate with CS:
+
+| Priority | When |
 |---|---|
-| `ingestion/pipeline.py` | dlt : API events (append incrémental sur `updatedAt`) + 3 CSV (remplacement), tout en texte brut |
-| `dbt/models/staging` | 1 modèle par source : dédoublonnage, dates, noms d'events, `null` littéraux |
-| `dbt/models/intermediate` | semaines complètes, membres du pool par semaine (dénominateur), semaines actives par user (numérateur) |
-| `dbt/models/marts/pool_health_weekly.sql` | la table du CS |
-| `dbt/macros` | la règle de couleur (`health_status`) et les 4 fonctions qui diffèrent entre BigQuery et DuckDB |
+| **P1** | just turned red; or −15 points vs the 4-week average; or −20 points vs the 8-week average |
+| **P2** | green → orange; or −10 points vs the 4- or 8-week average; or red for several weeks |
+| **P3** | everything else (21 pools this week) |
 
-Dans Metabase, la vue du lundi est `pool_health_weekly` filtrée sur `is_latest_week = true`,
-triée par `active_rate`. Les colonnes sont décrites dans `dbt/models/marts/_marts.yml`.
+The table below is generated by this query (e-mails masked here; the table holds them in full, which
+is why it is flagged `contains_pii` and should get restricted access):
 
-## Ce qu'il faut savoir
+```sql
+select priority, pool_name, pool_size, active_users, usage_rate,
+       previous_health_status, health_status,
+       usage_rate_change_1w, usage_rate_change_4w, usage_rate_change_8w,
+       priority_reason, contact_name, contact_email, contact_was_active_last_week
+from `kraaft-hiring-sandbox.kevin_rosamont.pool_health_priorities`
+where is_latest_week and priority in ('P1', 'P2')
+order by priority, usage_rate_change_8w
+```
 
-**Pourquoi dlt.** L'API cumule les cas qu'un client HTTP écrit à la main gère mal : pagination par
-curseur, 429 avec `Retry-After`, 503 intermittents, chargement incrémental avec état, champ qui change
-de nom en cours de route. dlt les couvre en une cinquantaine de lignes, et c'est l'outil de l'équipe.
+Week of 2026-09-14 (latest complete week). Changes in points of usage rate.
 
-**Les données brutes restent brutes.** Tout est chargé en texte, doublons compris ; le nettoyage est
-dans dbt, où il est lisible et testé. Les events sont en *append* et non en *merge* : le merge de dlt
-sur BigQuery passe par un dataset de staging, et le brief n'autorise qu'un seul dataset.
+| Prio. | Company | Pool size | Active | Usage rate | Status | 1 wk | 4 wk | 8 wk | Reason | Contact |
+|---|---|--:|--:|--:|---|--:|--:|--:|---|---|
+| **P1** | mordor-terrassement | 183 | 64 | 35 % | 🔴 red → 🔴 red | -3.8 | -12.0 | -25.9 | steady drop over 8 weeks | Vivienne Paul · v•••@free.fr |
+| **P1** | krypton-isolation | 28 | 10 | 36 % | 🟠 orange → 🔴 red | -25.0 | -21.4 | -23.2 | just turned red | Zaria Rangel · z•••@free.fr |
+| **P1** | dagobah-paysage | 17 | 4 | 24 % | 🔴 red → 🔴 red | -4.2 | -11.0 | -20.5 | steady drop over 8 weeks | Alejandro Preston · a•••@gmail.com · **inactive themself** |
+| **P1** | bespin-toiture | 11 | 5 | 45 % | 🟠 orange → 🔴 red | -9.1 | -13.6 | -6.8 | just turned red | Lilly Sutton · no e-mail |
+| **P1** | naboo-sols | 11 | 5 | 45 % | 🟠 orange → 🔴 red | -9.1 | +6.8 | -6.8 | just turned red | Hassan McBride · h•••@wanadoo.fr · **inactive themself** |
+| **P1** | narnia-elec | 62 | 29 | 47 % | 🟠 orange → 🔴 red | -4.8 | -2.3 | -1.0 | just turned red | Kara Sierra · k•••@outlook.fr |
+| **P2** | shire-menuiserie | 17 | 12 | 71 % | 🟢 green → 🟠 orange | -11.8 | -13.0 | -15.7 | just turned orange | Kyro Watkins · k•••@wanadoo.fr |
+| **P2** | neverland-carrelage | 9 | 3 | 33 % | 🔴 red → 🔴 red | +0.0 | -12.5 | -10.8 | drop over 4 weeks | Finnley Best · f•••@outlook.fr · **inactive themself** |
+| **P2** | babel-cloisons | 8 | 6 | 75 % | 🟢 green → 🟠 orange | -12.5 | -9.4 | -9.4 | just turned orange | Dion Sheppard · d•••@orange.fr |
+| **P2** | westeros-maconnerie | 43 | 31 | 72 % | 🟢 green → 🟠 orange | -9.3 | -8.5 | -8.8 | just turned orange | Elisha Castillo · e•••@wanadoo.fr |
+| **P2** | oz-couverture | 7 | 5 | 71 % | 🟢 green → 🟠 orange | -14.3 | -10.7 | -5.3 | just turned orange | Calliope Gibbs · c•••@gmail.com |
+| **P2** | ithaque-ascenseurs | 10 | 6 | 60 % | 🟢 green → 🟠 orange | -20.0 | +2.2 | -3.6 | just turned orange | Laurel Wilcox · l•••@gmail.com |
+| **P2** | tatooine-voirie | 54 | 40 | 74 % | 🟢 green → 🟠 orange | -11.1 | -2.3 | -0.4 | just turned orange | Maximo Jacobs · m•••@free.fr |
+| **P2** | atlantide-construction | 409 | 169 | 41 % | 🔴 red → 🔴 red | -0.5 | +2.5 | +2.4 | red for several weeks | Calliope Williams · c•••@free.fr |
+| **P2** | endor-bois | 16 | 11 | 69 % | 🟢 green → 🟠 orange | -18.8 | +3.9 | +9.1 | just turned orange | Samuel Quintero · s•••@wanadoo.fr |
+| **P2** | thule-serrurerie | 6 | 0 | 0 % | 🔴 red → 🔴 red | +0.0 | – | – | red for several weeks | Kellan Ingram · k•••@outlook.fr · **inactive themself** |
 
-**Les pièges des sources** (détail dans la note) : pages de l'API qui se chevauchent (585 doublons),
-`occuredAt` renommé `occurredAt` le 24/08, trois formats de date, `view-home` écrit de trois façons,
-events qui arrivent jusqu'à 27 jours après l'action, 40 users en double, lignes d'adhésion en double,
-`null` écrits en toutes lettres, un pool référencé mais absent, deux pools du même nom, des comptes Kraaft
-internes dans un pool client.
+*Pool size*: users in the pool on Sunday night (all roles, without Kraaft employees or deleted
+accounts). *Active*: those who opened the home screen during the week. *Usage rate*: active ÷ pool size.
+The 12-week change exists in the table but stays empty until 12 normal weeks of history exist.
 
-**Les choix métier**, tous discutables et tous à un seul endroit dans le code :
+## What to know
 
-| Question | Choix |
+### Ingestion (`ingestion/pipeline.py`): raw, as received
+
+- **dlt**: cursor pagination, 429s with `Retry-After`, intermittent 503s and incremental state in one
+  page of code; it is also the team's tool.
+- **Nothing is transformed at ingestion**: no renaming, no filtering, no deduplication, no type guessing
+  (dlt's automatic timestamp detection is turned off, so `+02:00` stays `+02:00`). Values are stored as
+  text; nested values as JSON text. dlt only normalises column names to snake_case (`userId` →
+  `user_id`). Every interpretation is in dbt, versioned, tested and replayable without the API.
+- **Schema-agnostic**: no column list anywhere. A field the API starts sending becomes a new column on
+  the next run, never blocks it, and is reported at the end of the run (`WARNING: the source sent new
+  field(s)`, also as a warning on the CI / Airflow run). A new CSV export dropped in `data/` is loaded as
+  `raw_<file name>` with no code change. `ingestion/sources.yml` only says where to reach each source.
+- **Renamed fields are dbt's job**: the API renamed `occuredAt` to `occurredAt` on 2026-08-24, so
+  `raw_events` keeps both columns. `stg_events` reads the names listed in the `occurred_at_columns`
+  variable (current first) and skips any that does not exist (`coalesce_columns` macro).
+- **Events appended incrementally on `updatedAt`**: some events arrive up to 27 days late; their
+  `updatedAt` is recent, so they are not missed. No *merge* at load: on BigQuery it needs a staging
+  dataset, which the brief does not allow. The position only moves forward after a successful run and
+  is stored in `_dlt_pipeline_state`, so a fresh worker resumes correctly.
+- **CSV files fully replaced**: they are full exports of today's state; the snapshots keep their past.
+
+### Snapshots: keep the history, read the latest version
+
+The CSV exports only describe today, and a rebuilt table forgets what it showed last Monday. dbt
+snapshots (`dbt/snapshots/_snapshots.yml`) record every change at each run: the old version of a row is
+closed (`dbt_valid_to` = run time), the new one opened (`dbt_valid_to` empty); a row that disappears is
+closed too.
+
+| Snapshot | Keeps |
 |---|---|
-| Qu'est-ce qu'une semaine ? | Lundi → dimanche, heure de Paris. Seules les semaines complètes sont scorées. |
-| Qui est « utilisateur du pool » ? | Adhésion ouverte et compte non supprimé au dimanche soir. Tous les rôles. |
-| Qui est exclu ? | Les comptes `@kraaft.co`, le pool `kraaft-demo`, les pools archivés. |
-| Qui est « actif » ? | Au moins un `view-home` dans la semaine. |
-| Seuils | Inclus : 80 % pile = vert, 50 % pile = orange. |
-| User dans plusieurs pools | Les events n'ont pas de pool : il compte comme actif dans chacun de ses pools. |
+| `snap_users`, `snap_pools` | Corrected or deleted users and pools |
+| `snap_pool_memberships` | Role changes (admin → member), corrected dates, removed memberships |
+| `snap_pool_health_weekly` | Each score as published, before late events corrected it |
 
-**Limites connues.**
-- Le score de la dernière semaine est provisoire : environ 3 % des `view-home` d'une semaine arrivent
-  après le lundi suivant (appareils hors ligne). Il est recalculé à chaque run.
-- Sur un pool de 6 utilisateurs, une personne pèse 17 points : la couleur change vite.
-- Août met presque tout le monde au rouge (congés). La règle ne distingue pas un creux saisonnier d'un décrochage.
-- 3 adhésions pointent vers un pool absent de `pools.csv` et 19 events vers des users absents de
-  `users.csv` : ignorés, et signalés par un test dbt en avertissement.
+**Downstream models always read the latest version** (`where dbt_valid_to is null`), and a test on each
+snapshot checks there is exactly one latest version per key. `pool_health_history` exposes every
+published score: `is_current_version` marks the latest one (tested unique per pool and week), and
+`active_rate_change_since_first` shows how much late events corrected it. Checked by simulation: a role
+change and a deleted membership were captured, and the corrected score became the only current version.
+A snapshot only records from its first run on, and only sees changes between two runs.
 
-## État du rendu
+### Built to scale
 
-- [x] Pipeline complet, rejouable, validé de bout en bout en local sur DuckDB (8 modèles, 32 tests de données, 1 test unitaire : tout passe, avec 2 avertissements attendus)
-- [x] Modèles dbt validés sur BigQuery dans un projet personnel : tout passe, et la table est identique à la version locale (432 lignes, 0 écart)
-- [ ] Exécution dans `kraaft-hiring-sandbox` : *en attente de l'accès au projet*. L'ingestion dlt vers BigQuery n'a pas encore tourné (le projet de test, sans facturation, refuse les écritures dont dlt a besoin)
-- [ ] Repo GitHub privé partagé avec Cédric, Maxime, Nathan et Marc
+| Choice | Effect at high volume |
+|---|---|
+| `stg_events` **incremental** on `_dlt_load_id` (merge on `event_id`) | Each run reads only the new loads, not the whole history. A late event comes in a new load, so it is caught whatever its date: no lookback window to tune |
+| `int_user_active_weeks` **incremental** (merge on user, week) | Activity is computed on new events only |
+| BigQuery **partitioning** by event day, **clustering** by user and event name | Weekly queries scan only the days and users they need |
+| `int_pool_members_weekly` as a **table** | The largest intermediate result (memberships × weeks) is computed once per run |
+| Snapshots instead of full-history recomputation of the CSVs | History grows by changes only |
 
-**Ce que je ferais ensuite** : un indicateur de tendance sur 4 semaines pour séparer « rouge depuis toujours »
-de « en train de décrocher » ; un test de fraîcheur sur les events ; une orchestration (un job planifié le lundi
-à 6 h) ; passer `stg_events` en incrémental quand le volume le justifiera.
+Checked: after a simulated late event, the incremental run processed 1 event and produced exactly the
+same tables as a full rebuild (`--full-refresh`). Next steps at larger scale: `incremental_predicates`
+to limit the merge scan to recent partitions, a monthly `--full-refresh`, and `pool_health_weekly` as
+incremental over the last N weeks.
 
-## Temps passé et usage de l'IA
+### Layout and build strategy
 
-- Temps passé : *à compléter*
-- IA : *à compléter* — ce brouillon a été construit avec Claude Code (exploration des données, pipeline dlt,
-  modèles dbt, rédaction), les choix métier et la relecture restent à valider par moi.
+One dataset (brief constraint); the layer is read from the table prefix.
+
+| Table | Built by | Strategy | Why |
+|---|---|---|---|
+| `raw_events` | dlt | Incremental append | Only request what is new |
+| `raw_<csv file>` | dlt | Replace | Full exports |
+| `snap_*` | dbt snapshot | Append changes | History of exports and published scores |
+| `stg_events`, `int_user_active_weeks` | dbt | Incremental | Volume grows every week |
+| `int_pool_members_weekly` | dbt | Table | Largest intermediate result |
+| other `stg_*`, `int_*` | dbt | View | Light, always in sync |
+| `pool_health_weekly`, `pool_health_priorities`, `pool_health_history` | dbt | Table | Fast reads for Metabase |
+
+### Source pitfalls
+
+Found by profiling the data before modelling. None of them crashes the pipeline; all of them silently
+skew the result.
+
+| Source | Pitfall | Handling |
+|---|---|---|
+| API | Overlapping pages (585 duplicates) | Deduplicated on `id` (`stg_events`) |
+| API | `occuredAt` renamed `occurredAt` on 2026-08-24 | Both kept in raw; merged in `stg_events` (`occurred_at_columns` variable) |
+| API | Three date formats (`Z`, `+02:00`, no offset) | Converted to UTC; no offset = UTC, checked against `updatedAt` |
+| API | `view-home`, `view_home`, `View-Home` (18% of home views use the variants) | Name normalised |
+| API | Events up to 27 days late | Incremental on `updatedAt`; dbt increments on load, not on event date |
+| CSV | 40 duplicate users and 20 duplicate memberships | Latest version / `distinct` |
+| CSV | `null`, `NULL` and empty for "no value" | `clean_null` macro |
+| CSV | Referenced pool missing, two pools named `gotham-tp` | Joins on `pool_id`, warning-level test |
+| CSV | `@kraaft.co` accounts inside a customer pool | Excluded from the score |
+
+### Business choices (to validate with CS)
+
+| Question | Choice |
+|---|---|
+| Week | Monday → Sunday, Paris time; complete weeks only |
+| Pool user | Open membership and active account on Sunday night, all roles |
+| Excluded | Kraaft employees, the `kraaft-demo` pool, archived pools |
+| Active | At least one `view-home` during the week |
+| Thresholds | Inclusive: exactly 80% = green (pinned by a unit test) |
+| User in several pools | Counted active in each: events carry no pool |
+
+Definitions are written once in `dbt/models/_definitions.md` and reused by every `.yml` file;
+`persist_docs` copies them into BigQuery ("Schema" tab).
+
+### Quality
+
+- A grain test on every model, `not_null`, accepted values, consistency (active ≤ total, rate between 0
+  and 1), referential integrity, and a unit test on the thresholds.
+- Chosen severities: orphans warn (3 memberships, 19 events) and only block above a threshold, so a few
+  rows never deprive CS of their table.
+- Load freshness: warning after 8 days, error after 15.
+- Volume test: warns if active users in the latest week fall below half the average of the previous 4
+  (more often an incomplete load than a general churn).
+- SQL style checked by SQLFluff, and `pre-commit` hooks (installed by `make setup`): SQLFluff, API token and
+  private key detection, large files.
+
+### Scheduling today, and Airflow for production
+
+Today, `.github/workflows/weekly_run.yml` runs the pipeline every Monday at 6 am. On failure, GitHub
+sends an email and last week's table stays in place. It needs three repository secrets
+(`KRAAFT_API_TOKEN`, `KRAAFT_DATASET`, `GCP_SA_KEY`) and has not run yet.
+
+For production, the run belongs in **Airflow** (Cloud Composer on GCP). An example DAG is in
+`orchestration/dags/kraaft_pool_health.py` (not deployed): `ingest → source_freshness → dbt_build →
+notify_cs`. What Airflow adds:
+
+| | GitHub Actions cron | Airflow |
+|---|---|---|
+| Steps | One script: a failure means rerunning everything | Separate tasks: rerun only the failed one (e.g. dbt, without calling the API again) |
+| Retries | None | Per task, with delay (the API's intermittent 503s) |
+| Dependencies | Time-based only | Can wait for the CSV exports to land (sensor) before running |
+| Concurrency | Two runs can overlap | `max_active_runs=1`: never two runs moving the dlt position |
+| Secrets | Repository secrets | Connections, Variables, or a secrets backend (Secret Manager) |
+| Monitoring | A failure e-mail | Run history, durations, SLAs, alerts (Slack, e-mail), logs per task |
+| Backfill | Manual | Built in, per date range |
+| Growth | One workflow | Other pipelines (billing, CRM) in the same place, with cross-pipeline dependencies |
+
+With more dbt models, `astronomer-cosmos` turns each dbt model and test into its own Airflow task, so a
+failing test shows exactly where, and the rest can still be retried individually.
+
+### Limitations
+
+- The latest week is provisional: ~3% of home views arrive after the following Monday.
+- Small pools: with 6 users, one person weighs 17 points.
+- August turns almost everyone red (holidays): `pool_health_weekly` follows the brief and shows it;
+  `pool_health_priorities` flags those weeks and skips them in its comparisons.
+- A user in several pools counts as active in all of them (115 people).
+
+## Delivery status
+
+- [x] Pipeline run end to end in `kraaft-hiring-sandbox.kevin_rosamont`, reloaded from scratch with the
+  raw ingestion: 168,907 events, 3 CSV exports, 4 snapshots, 11 models; `dbt build` 85 nodes,
+  83 pass and 2 expected warnings (3 orphan memberships and 19 orphan events)
+- [x] Incremental checked: a second run reloads no event; a late event is processed alone and gives
+  the same tables as a full rebuild
+- [x] New fields checked: an unknown plain field and a nested one become new columns and are reported
+- [x] Score identical to the previous version (432 rows, 0 differences)
+- [x] Weekly schedule ready (`weekly_run.yml`); Airflow DAG provided as the production target
+
+## Left out, and next steps
+
+1. Validate the priority rules and thresholds with CS, and restrict access to `pool_health_priorities`.
+2. A Slack message to CS with the P1/P2 list (the `notify_cs` task of the DAG).
+3. Deploy the Airflow DAG (Cloud Composer) and retire the GitHub Actions cron.
+4. Project structure checks with `dbt-project-evaluator`, and SQLFluff in CI.
+
+## Time spent and AI usage
+
+- Time spent: *to be completed*
+- AI: *to be completed*

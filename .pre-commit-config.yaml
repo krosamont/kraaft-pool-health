@@ -1,0 +1,23 @@
+# Checks run by git before each commit (installed by make setup).
+# A commit that breaks a rule is refused before it ever reaches GitHub.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: detect-private-key        # private key pasted by mistake
+      - id: check-added-large-files   # DuckDB file or export added by mistake
+      - id: check-yaml
+        exclude: ^dbt/models/   # dbt .yml files contain Jinja
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: local
+    hooks:
+      - id: no-api-token
+        name: no Kraaft API token in the code
+        entry: "kft_[A-Za-z0-9]{20,}"
+        language: pygrep
+      - id: sqlfluff-lint
+        name: SQL style (SQLFluff)
+        entry: .venv/bin/sqlfluff lint
+        language: system
+        files: ^dbt/models/.*\.sql$
